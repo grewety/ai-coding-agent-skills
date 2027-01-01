@@ -64,6 +64,11 @@ Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, h
 
 Install core skill 0.44.2 from the optional `autonomous-orchestration` 1.34.2 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
+A [fourth charter correction](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#one-authorized-successor)
+uses the same qualified reviewer in a fresh session. Retain the private
+expectation separately. Schema 2 exports the correction and binds its digest in
+the receipt. Historical verification cannot approve the changed plan.
+
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.
 For `supervisor-failed`, inspect the cause, helper status, signal, stderr byte

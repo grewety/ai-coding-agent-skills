@@ -205,6 +205,177 @@ test("short proposal replays pinned charter convergence with grounded correction
     assert.equal(accepted.value.action, "freeze-ready", accepted.stdout);
     await rm(path.join(workspace, own, "design.md"));
   });
+
+  await t.test("delivery admits one authorized fourth correction after a clean third receipt", async t => {
+    const { observe } = await fourthDraft(t);
+    assert.equal((await observe()).action, "apply-validate-review");
+  });
+
+  await t.test("authorized fourth receipt charges once across revocation, settlement and offline delivery replay", async t => {
+    const { f, input, context, admission, observe, proof, update } = await fourthDraft(t);
+    await prepareFixture(f);
+    await update({ ...admission, dispatch: { output: f.output, attempt: f.request.worker.identity.attempt } });
+    const { verified } = await replayFixture(f, "complete");
+    proof.expectSha256 = pin(f.expect);
+    const { record } = verified.approach;
+    assert.equal(record.cumulativeCycles, 4);
+    const identity = record.entries.at(-1).receipt.identity;
+    assert.equal(verified.result.native.identity.correctionSha256, pin(identity.correction));
+    const retained = { record: f.request.snapshot.record, packet: { identity }, review: verified.result.native,
+      currentPacketHashes: identity.packetHashes, recordIntegrityVerified: true, planningModes: context.modes };
+    input.charter.observation = await sealedFixture(f.root, "reviewed", retained);
+    input.proposal.phase = "assess";
+    const consumed = { ...admission, reservation: { ...admission.reservation, state: "consumed", chargedSha256: pin(record) },
+      settlement: { reviews: 5, minutesUsed: 3, spendSha256: pin(["review"]), statusSha256: f.expect.statusSha256 } };
+    for (const state of [admission, ...["revoked", "expired", "superseded"].map(status => ({ ...consumed, status }))]) {
+      await update(state);
+      const held = await observe();
+      assert.equal(held.action, "blocked");
+      assert.deepEqual(held.record, record);
+      assert.deepEqual(await observe(), held);
+    }
+    await update(consumed);
+    const ready = await observe();
+    assert.equal(ready.action, "freeze-ready", ready.reason);
+    assert.equal(ready.planApproved, false);
+    assert.deepEqual(ready.record, record);
+    const tip = f.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "advance").trim();
+    f.git("update-ref", admission.integrationRef, tip);
+    const moved = await observe();
+    assert.equal(moved.action, "blocked");
+    assert.deepEqual(moved.record, record);
+    retained.packet.identity.model = "forged";
+    input.charter.observation = await sealedFixture(f.root, "forged", retained);
+    await assert.rejects(observe, /full replayed identity/);
+  });
+
+  await t.test("delivery rejects stale, competing and uncertain reservations and rehashed worker claims", async t => {
+    const { f, input, admission, observe, proof, update } = await fourthDraft(t);
+    const { request, expect } = f;
+    const { reservation, decision } = admission;
+    for (const change of [{ lease: "competing" }, { status: "revoked" }, { usage: { ...admission.usage, reviews: 5 } },
+      { decision: { ...decision, reference: "replacement" } }, { dispatch: { output: f.output, attempt: "review-1" } },
+      ...["consumed", "uncertain", "failed"].map(state => ({ reservation: { ...reservation, state } }))]) {
+      await update({ ...admission, ...change });
+      await assert.rejects(observe, /reservation/);
+    }
+    await update(admission);
+    const original = input.amendment;
+    for (const [index, terms] of [
+      { parent: decision.parent.toUpperCase() },
+      { target: admission.originalGrant.policyRevision },
+      { parent: admission.originalGrant.policyRevision },
+    ].entries()) {
+      input.amendment = await sealedFixture(input.amendmentRecords, "policy-" + index,
+        { ...admission, decision: { ...decision, ...terms } });
+      await chmod(input.amendment.file, 0o600);
+      await assert.rejects(observe, /commit|ancestry|Unintegrated/);
+    }
+    input.amendment = original;
+    const amended = request.snapshot.correction;
+    const name = "openspec/config.yaml";
+    const contents = "schema: spec-driven\n# forged\n";
+    await writeFile(path.join(f.workspace, name), contents);
+    amended.amendedInputs[name] = sha256(contents);
+    const hash = pin({ inputs: amended.amendedInputs, modes: admission.modes });
+    const forged = { ...decision, successorSha256: hash };
+    Object.assign(amended.amendment, { successorSha256: hash, decisionSha256: pin(forged) });
+    proof.requestSha256 = pin(request);
+    expect.requestSha256 = proof.requestSha256;
+    expect.amendmentAdmission = { ...admission, decision: forged, requestSha256: proof.requestSha256,
+      reservation: { ...reservation, decisionSha256: pin(forged) } };
+    await writeFile(proof.request, jsonBytes(request));
+    await writeFile(proof.expect, jsonBytes(expect));
+    proof.expectSha256 = pin(expect);
+    await assert.rejects(observe, /independent grant/);
+    const { runFixture } = await import("./review-direct-cli-fixture.mjs");
+    const attempted = await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+    assert.match(attempted.error, /reservation/);
+  });
+
+  await t.test("delivery refuses a moved integration tip or missing validation before dispatch", async t => {
+    const { f, input, observe, admission } = await fourthDraft(t);
+    const saved = input.validation;
+    delete input.validation;
+    await assert.rejects(observe, /validated/);
+    input.validation = saved;
+    const tip = f.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "advance target").trim();
+    f.git("update-ref", admission.integrationRef, tip);
+    await assert.rejects(observe, /moved integration tip/);
+  });
+
+  for (const gap of [true, false]) {
+    await t.test("sealed fourth " + (gap ? "packet repair" : "launch retry") + " preserves spend and correction count", async t => {
+      const { f, input, admission, proof, observe, update } = await fourthDraft(t);
+      const script = f.file("fixture.cjs");
+      const source = await readFile(script, "utf8");
+      const fault = gap ? 'frame = frame.replace(\'"coverageLimitations":[]\', \'"coverageLimitations":[{"class":"packet-gap","detail":"missing"}]\');'
+        : 'frame = "invalid";';
+      await writeFile(script, source.replace('if (behavior === "preamble")', fault + '\nif (behavior === "preamble")'));
+      await prepareFixture(f);
+      const dispatch = () => update({ ...f.expect.amendmentAdmission,
+        dispatch: { output: f.output, attempt: f.request.worker.identity.attempt } });
+      await dispatch();
+      const { verified } = await replayFixture(f, gap ? "complete" : "invalid-receipt");
+      const record = gap ? verified.approach.record : f.request.snapshot.record;
+      assert.equal(record.cumulativeCycles, gap ? 4 : 3);
+      const prior = { request: proof.request, expect: proof.expect, export: proof.exportDirectory, output: f.output };
+      const priorStatusSha256 = f.expect.statusSha256;
+      const session = "c1b09c38-bd47-4a14-8b76-992e917d3756";
+      const next = { ...admission, usage: { ...admission.usage, reviews: 5, spendSha256: pin([priorStatusSha256]) },
+        reservation: { ...admission.reservation, session } };
+      if (gap) {
+        assert.equal(verified.approach.historicalAction, "repair-packet");
+        Object.assign(next, { first: admission, firstProof: prior });
+        Object.assign(next.reservation, { state: "repair", chargedSha256: pin(record), firstStatusSha256: priorStatusSha256 });
+        Object.assign(f.request.snapshot, { record, correction: null });
+      } else {
+        Object.assign(next.reservation, { failures: 1, retryAuthorized: true, priorOutput: f.output, priorStatusSha256 });
+        f.request.snapshot.priorLaunches = [prior];
+        Object.assign(input.correction, { launchFailures: 1, priorAttempt: { verified: true,
+          reference: f.output, binding: record.binding, inputs: f.request.worker.identity.inputs } });
+      }
+      await writeFile(script, source);
+      f.request.session = session;
+      const identity = f.request.worker.identity;
+      Object.assign(identity, { predecessor: identity.attempt, attempt: "second" });
+      f.output = f.file("second-output");
+      f.request.worker.evidenceRoots = [f.output];
+      const file = f.file;
+      f.file = name => name === "expect.json" ? path.join(input.amendmentRecords, "second.json") : file(name);
+      Object.assign(proof, { request: file("second-request.json"), expect: f.file("expect.json"),
+        exportDirectory: file("second-export"), output: f.output, requestSha256: pin(f.request) });
+      next.requestSha256 = proof.requestSha256;
+      f.flags = ["--request", proof.request, "--expect", proof.expect, "--export", proof.exportDirectory];
+      f.evidenceFlags = ["--output", f.output];
+      f.expect = { schemaVersion: 2, configurationSha256: f.expect.configurationSha256, model: f.expect.model,
+        requestSha256: proof.requestSha256, exportSha256: null, amendmentAdmission: next };
+      await writeFile(proof.request, jsonBytes(f.request));
+      await writeFile(proof.expect, jsonBytes(f.expect), { mode: 0o600 });
+      const phase = JSON.parse(await readFile(file("admission.json")));
+      phase.phaseGrant.requestSha256 = proof.requestSha256;
+      await writeFile(file("second-phase.json"), jsonBytes(phase), { mode: 0o600 });
+      f.admissionFlags = ["--admission", file("second-phase.json")];
+      input.amendment = await sealedFixture(input.amendmentRecords, "second-private", next);
+      await chmod(input.amendment.file, 0o600);
+      input.charter.observation = await sealedFixture(f.root, "second-before", { record, planningModes: admission.modes });
+      await update(next);
+      await prepareFixture(f);
+      const { reviewSpendScope } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-schemas.mjs");
+      const manifest = JSON.parse(await readFile(path.join(proof.exportDirectory, "manifest.json")));
+      const host = JSON.parse(await readFile(file("host.json")));
+      phase.retryGrant = { ...reviewSpendScope(f.request, f.expect, { manifest }, host, phase),
+        kind: "contained-review-retry", verified: true, runs: 1, reference: "separate-retry" };
+      await writeFile(file("second-phase.json"), jsonBytes(phase));
+      proof.expectSha256 = pin(f.expect);
+      assert.equal((await observe()).action, gap ? "repair-packet" : "retry-launch");
+      await dispatch();
+      const result = await replayFixture(f, "complete");
+      assert.equal(result.verified.approach.record.cumulativeCycles, 4);
+      assert.equal(result.verified.approach.historicalAction, "freeze-ready");
+      assert.equal(JSON.parse(await readFile(prior.expect)).statusSha256, priorStatusSha256);
+    });
+  }
 });
 
 test("brief-bound proposal seals before planning and continues only its reviewed frozen bytes", async (t) => {
@@ -758,3 +929,98 @@ test("qualified checkpoint relay checks timer cancellation, exact successor and 
     ackSha256: ack.sha256, authorityReference: authority.reference };
   assert.equal((await read({ predecessor, qualification, authority, successor, ack, closure })).action, "rotation-complete");
 });
+
+import { charterObservation } from "../skills/software-development/openspec-delivery/scripts/operator-planning.mjs";
+import { directFixture } from "./review-direct-fixture.mjs";
+import { prepareFixture, replayFixture } from "./review-direct-cli-fixture.mjs";
+import { amendmentPackage, jsonBytes } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+
+const pin = value => sha256(jsonBytes(value));
+async function fourthDraft(t) {
+  const f = await directFixture(t, "ok", { mode: "approach", proofLevel: "receipt-only" });
+  const root = f.file("private");
+  await mkdir(root, { mode: 0o700 });
+  const original = f.file;
+  f.file = name => name === "expect.json" ? path.join(root, name) : original(name);
+  f.flags[3] = f.file("expect.json");
+  const { request, workspace, git, file } = f;
+  const { inputs, change } = request.worker.identity;
+  const modes = request.policy.planningModes;
+  const originalParent = request.policy.parent;
+  git("reset", "--soft", request.policy.parent);
+  await writeFile(file("workspace/AGENTS.md"), (await readFile(file("workspace/AGENTS.md"), "utf8")) +
+    "<!-- openspec-charter-amendment: v1 " + amendmentPackage() + " -->\n");
+  git("commit", "-qm", "adopt charter amendment", "--", "AGENTS.md");
+  const parent = git("rev-parse", "HEAD").trim();
+  git("update-ref", "refs/remotes/origin/main", parent);
+  Object.assign(request.policy, { parent, target: parent });
+  const snapshot = request.snapshot;
+  snapshot.record.budget = 3;
+  const packetHashes = { evidence: "a".repeat(64) };
+  let before;
+  for (let cycle = 0; cycle <= 3; cycle++) {
+    const currentInputs = { ...inputs, "openspec/config.yaml": String(cycle).repeat(64) };
+    const correction = before && { verified: true, reference: "strict", strictExitCode: 0, metadataExitCode: 0,
+      beforeInputs: before, amendedInputs: currentInputs };
+    const packet = convergencePacket({ record: snapshot.record, inputs: currentInputs, packetHashes,
+      authorSession: "draft", reviewerSession: "previous-" + cycle, correction });
+    const review = { identity: packet.identity, readOnly: true, reference: "receipt-" + cycle,
+      verdict: "Verdict: No findings", findings: [], observations: [], coverageLimitations: [], ledgerChecks: [] };
+    snapshot.record = acceptConvergenceReview({ record: snapshot.record, packet, review, currentInputs,
+      currentPacketHashes: packetHashes, recordIntegrityVerified: true }).record;
+    before = currentInputs;
+  }
+  const { record } = snapshot;
+  const decision = { schemaVersion: 1, reference: "operator-4", change, parent, target: parent,
+    predecessorSha256: pin(record), beforeSha256: pin({ inputs: before, modes }),
+    successorSha256: pin({ inputs, modes }), expiresAt: new Date(Date.now() + 600000).toISOString() };
+  const { expiresAt, ...terms } = decision;
+  const amendment = { ...terms, decisionSha256: pin(decision) };
+  snapshot.correction = { verified: true, reference: "strict", strictExitCode: 0, metadataExitCode: 0,
+    beforeInputs: before, amendedInputs: inputs, amendment };
+  const reservation = { change, predecessorSha256: pin(record), decisionSha256: pin(decision),
+    state: "reserved", session: request.session, failures: 0 };
+  const admission = { decision, beforeModes: modes, modes, at: new Date().toISOString(), reservation, status: "active" };
+  const verifier = fileURLToPath(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs", import.meta.url));
+  const verifierSha256 = sha256(await readFile(verifier));
+  const verified = { verified: true, reference: "private" };
+  const planningGrant = { ...verified, ...snapshot.authority, workspace, change, policyRevision: parent,
+    reviewBinding: record.binding, stopReached: false, corrections: 3, minutes: 20, minutesUsed: 2,
+    paths: Object.keys(inputs), stop: "freeze" };
+  const context = { ...request.policy, change, inputs, modes, directReviewer: true, proofLevel: "receipt-only", lowTouch: {} };
+  const proposal = { goal: record.goal, phase: "correct" };
+  const directory = path.join(workspace, "openspec/changes", change);
+  const outputs = Object.keys(inputs).filter(name => name.endsWith(".md")).map(name => path.join(workspace, name));
+  const validation = await sealedFixture(f.root, "validation", { ...verified, reference: "strict", change,
+    policyRevision: parent, nativeReady: true, strictExitCode: 0, metadataExitCode: 0, inputs, modes,
+    status: { changeName: change, changeRoot: directory, isPlanningComplete: true, artifacts: [{ id: "plan", status: "done" }],
+      artifactPaths: { plan: { existingOutputPaths: outputs } } },
+    instructions: { changeName: change, changeDir: directory, state: "ready", contextFiles: { plan: outputs } } });
+  const observation = await sealedFixture(f.root, "before", { record, planningModes: modes });
+  const input = { repo: workspace, workspace, proposal, validation, planningGrant,
+    charter: { verifier, verifierSha256, inventory: { ...verified, match: true, verifierSha256 }, observation },
+    correction: { preflight: true, repeated: false, contradictory: false, drift: false, launchFailures: 0, validation: "pass" } };
+  const observe = () => charterObservation(input, context, proposal, { workspace });
+  const reviewer = path.join(path.dirname(verifier), "review-candidate.mjs");
+  const reviewerSha256 = sha256(await readFile(reviewer));
+  const proof = { request: file("request.json"), expect: file("expect.json"), exportDirectory: file("export"),
+    output: f.output, verifier: reviewer, verifierSha256: reviewerSha256, requestSha256: pin(request) };
+  input.charter.reviewEvidence = proof;
+  Object.assign(admission, { schemaVersion: 1, workspace, integrationRef: "refs/remotes/origin/main",
+    verifierSha256, reviewerSha256, planningGrant, originalGrant: { ...planningGrant, policyRevision: originalParent },
+    requestSha256: proof.requestSha256, lease: "exclusive-fixture", usage: { reviews: 4, limit: 6, spendSha256: pin([]) } });
+  const current = path.join(root, change + ".current.json");
+  const update = async state => writeFile(current, jsonBytes(state), { mode: 0o600 });
+  await update(admission);
+  input.amendmentRecords = root;
+  input.amendment = await sealedFixture(root, "private-admission", admission);
+  await chmod(input.amendment.file, 0o600);
+  Object.assign(f.expect, { requestSha256: proof.requestSha256, amendmentAdmission: admission });
+  proof.expectSha256 = pin(f.expect);
+  await writeFile(proof.request, jsonBytes(request));
+  await writeFile(proof.expect, jsonBytes(f.expect), { mode: 0o600 });
+  const phase = JSON.parse(await readFile(file("admission.json")));
+  Object.assign(phase.phaseGrant, { policyRevision: parent, requestSha256: proof.requestSha256 });
+  await writeFile(file("admission.json"), jsonBytes(phase));
+  return { f, input, context, admission, observe, update, proof };
+}

@@ -2,7 +2,7 @@ import { correctionAllowance, inspectRecovery, recoveryDigest } from "./operator
 import { count, list, planningCorrection, sameInputs } from "./run-implementer.mjs";
 export { planningCorrection };
 import { hashBytes as hash, parseStrictJson } from "./agent-configuration.mjs";
-import { changeName, charterReadOnlyBoundary, equal as reviewEqual, maxPackets, utf8 } from "./review-schemas.mjs";
+import { amendmentRepair, fields, validateAmendment, jsonBytes, changeName, charterReadOnlyBoundary, equal as reviewEqual, maxPackets, utf8 } from "./review-schemas.mjs";
 export { charterReadOnlyBoundary, createReviewValidation } from "./review-schemas.mjs";
 import { directReviewClients } from "./agent-role-adapters.mjs";
 import { validatePlanningInputs } from "./planning-inventory.mjs";
@@ -199,7 +199,75 @@ function canonical(v) {
   if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])]));
   return v;
 }
-function validateFixed(r) {
+const fingerprint = value => hash(jsonBytes(value));
+const admissions = new WeakMap();
+const amendedEntry = entry => entry.receipt?.identity?.correction?.amendment !== undefined;
+
+// Only the independently loaded expectation supplies this observation. No
+// private decision or mutable reservation is serialized into the packet.
+export function bindAmendment(record, admission) {
+  admissions.set(record, structuredClone(admission));
+}
+
+function verifiedInventory(inputs, modes) {
+  need(modes && equal(Object.keys(modes).sort(), Object.keys(inputs).sort()) &&
+    Object.values(modes).every(mode => ["100644", "100755"].includes(mode)), "Missing planning modes");
+  return fingerprint({ inputs, modes });
+}
+
+function replayEntry(record, entry, admission) {
+  const { identity } = entry.receipt;
+  return acceptConvergenceReview({ record, packet: { identity }, review: entry.receipt,
+    currentInputs: entry.inputs, currentPacketHashes: identity.packetHashes, recordIntegrityVerified: true, admission });
+}
+
+function amendmentHistory(record, admission, inputs, correction, reviewerSession) {
+  const repair = record.cumulativeCycles === 4;
+  const entries = repair ? record.entries.slice(0, -1) : record.entries;
+  need(record.budget === 3 && (repair || record.cumulativeCycles === 3) && entries.length >= 4 &&
+    admission?.status === "active", "Missing exhausted charter or independent admission");
+  let previous = { ...record, entries: [], ledger: [], cumulativeCycles: 0 };
+  for (const entry of entries) {
+    need(!amendedEntry(entry), "Repeated amendment");
+    previous = replayEntry(previous, entry).record;
+  }
+  const last = record.entries.at(-1);
+  const amendment = repair ? last.receipt.identity.correction?.amendment : correction?.amendment;
+  validateAmendment(amendment);
+  const { decision, beforeModes, modes, reservation, at } = admission;
+  const retryFields = reservation.failures ? ["retryAuthorized", "priorOutput", "priorStatusSha256"] : [];
+  fields(reservation, ["change", "predecessorSha256", "decisionSha256", "session", "state", "failures",
+    ...retryFields, ...(repair ? ["chargedSha256", "firstStatusSha256"] : [])], "amendment reservation");
+  fields(decision, ["schemaVersion", "reference", "change", "parent", "target", "predecessorSha256",
+    "beforeSha256", "successorSha256", "expiresAt"], "operator decision");
+  const { expiresAt, ...terms } = decision;
+  const predecessorSha256 = fingerprint(previous);
+  need(previous.cumulativeCycles === 3 && equal(previous.entries, entries) &&
+    (repair || equal(record, previous)) && amendment.change === record.change &&
+    amendment.predecessorSha256 === predecessorSha256 &&
+    amendment.beforeSha256 === verifiedInventory(previous.entries.at(-1).inputs, beforeModes) &&
+    amendment.successorSha256 === verifiedInventory(inputs, modes) &&
+    equal(amendment, { ...terms, decisionSha256: fingerprint(decision) }) &&
+    Date.parse(at) < Date.parse(expiresAt) && new Date(at).toISOString() === at &&
+    new Date(expiresAt).toISOString() === expiresAt, "Charter decision or history drift");
+  need(reservation.change === record.change && reservation.predecessorSha256 === predecessorSha256 &&
+    reservation.decisionSha256 === amendment.decisionSha256 && reservation.session === reviewerSession &&
+    [0, 1].includes(reservation.failures) && reservation.state === (repair ? "repair" : "reserved"),
+  "Wrong amendment reservation");
+  if (reservation.failures === 1) {
+    need(reservation.retryAuthorized === true && text(reservation.priorOutput) &&
+      digest(reservation.priorStatusSha256), "Missing bounded retry evidence");
+  }
+  if (repair) {
+    need(!correction && equal(last.inputs, inputs) && admission.first?.reservation?.state === "reserved" &&
+      equal(admission.first.decision, decision), "Only unchanged packet repair is permitted");
+    const charged = replayEntry(previous, last, admission.first);
+    need(charged.historicalAction === "repair-packet" && equal(charged.record, record) &&
+      digest(reservation.firstStatusSha256) && reservation.chargedSha256 === fingerprint(record), "Unverified fourth correction or exhausted packet repair");
+  }
+}
+
+function validateFixed(r, extended = false) {
   need(r?.schemaVersion === 1 && text(r.goal) && text(r.change) && r.passRule === 'charter-v1' && Number.isSafeInteger(r.budget) && r.budget > 0 && r.budget <= 3, 'Invalid fixed terms');
   need(r.charter && ['clauses', 'boundaries', 'tasks', 'gates'].every((k) => strings(r.charter[k])) && r.charter.clauses.length > 0, 'Invalid charter');
   const b = r.binding;
@@ -210,7 +278,9 @@ function validateFixed(r) {
   const extension = r.recoveryBinding;
   if (extension !== undefined) need(digest(extension.head) && digest(extension.inputs) &&
     count(extension.limit) && extension.limit > r.budget, 'Invalid charter recovery binding');
-  need(count(r.cumulativeCycles) && r.cumulativeCycles <= (extension?.limit ?? r.budget) && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
+  need(!extension || !extended && !r.entries.some(amendedEntry), "Conflicting charter extensions");
+  need(count(r.cumulativeCycles) && (r.cumulativeCycles <= (extension?.limit ?? r.budget) || extended && r.budget === 3 && r.cumulativeCycles === 4) && Array.isArray(r.entries) && Array.isArray(r.ledger), 'Invalid continuity record');
+  need(r.cumulativeCycles === 4 || !r.entries.some(amendedEntry), "Consumed amendment cannot be reset");
 }
 export function startConvergenceReview({ change, goal, charter, binding, passRule, budget }) {
   const record = { schemaVersion: 1, change, goal, charter: structuredClone(charter), binding, passRule, budget,
@@ -220,16 +290,22 @@ export function startConvergenceReview({ change, goal, charter, binding, passRul
   if (!record.charter.boundaries.includes(charterReadOnlyBoundary)) record.charter.boundaries.push(charterReadOnlyBoundary);
   return structuredClone(record);
 }
-export function convergencePacket({ record, inputs, packetHashes, authorSession, reviewerSession, correction }) {
-  validateFixed(record); inventory(record.change, inputs);
+export function convergencePacket({ record, inputs, packetHashes, authorSession, reviewerSession, correction,
+  admission = admissions.get(record) }) {
+  const amended = correction?.amendment !== undefined || amendmentRepair(record);
+  validateFixed(record, amended); inventory(record.change, inputs);
   if (record.recoveryBinding) need(record.recoveryBinding.inputs === recoveryDigest(inputs),
     "Changed recovery packet inputs");
   need(packetHashes && typeof packetHashes === 'object' && !Array.isArray(packetHashes) && Object.keys(packetHashes).length > 0 && Object.entries(packetHashes).every(([k, v]) => text(k) && /^[a-f0-9]{64}$/.test(v)), 'Missing packet hashes');
   need(distinctSessions(authorSession, reviewerSession) && !record.entries.some((e) => e.reviewerSession === reviewerSession), 'Reviewer session must be fresh and independent');
   need(record.entries.filter((e) => equal(e.inputs, inputs) && e.coverageLimitations.some((l) => l.class === 'packet-gap')).length < 2, 'Packet-gap retry exhausted for planning snapshot');
+  if (correction?.amendment !== undefined) fields(correction,
+    ["verified", "reference", "strictExitCode", "metadataExitCode", "beforeInputs", "amendedInputs", "amendment"],
+    "amended correction");
+  if (amended) amendmentHistory(record, admission, inputs, correction, reviewerSession);
   const latest = record.entries.at(-1);
   if (latest && !equal(latest.inputs, inputs)) {
-    need(correction?.verified === true && text(correction.reference) && correction.strictExitCode === 0 && correction.metadataExitCode === 0 && equal(correction.beforeInputs, latest.inputs) && equal(correction.amendedInputs, inputs) && record.cumulativeCycles < (record.recoveryBinding?.limit ?? record.budget), 'Missing validated plan correction');
+    need(correction?.verified === true && text(correction.reference) && correction.strictExitCode === 0 && correction.metadataExitCode === 0 && equal(correction.beforeInputs, latest.inputs) && equal(correction.amendedInputs, inputs) && (record.cumulativeCycles < (record.recoveryBinding?.limit ?? record.budget) || amended), 'Missing validated plan correction');
   } else need(correction === undefined, 'Unexpected plan correction');
   const identity = { change: record.change, goal: record.goal, charter: record.charter, binding: record.binding, passRule: record.passRule, budget: record.budget, cumulativeCycles: record.cumulativeCycles, inputs, packetHashes, authorSession, reviewerSession, model: record.binding.model, ledger: record.ledger, correction: correction ?? null };
   if (record.recoveryBinding) identity.recoveryBinding = record.recoveryBinding;
@@ -239,11 +315,11 @@ function validFinding(f, charter, outside) {
   return f && text(f.id) && ['High', 'Medium', 'Low'].includes(f.severity) && text(f.path) && Number.isSafeInteger(f.line) && f.line > 0 && text(f.impact) && text(f.trigger) && text(f.remedy) &&
     (outside ? f.scopeDisposition === 'outside-charter' && f.clause === null : charter.clauses.includes(f.clause));
 }
-export function acceptConvergenceReview({ record, packet, review, currentInputs, currentPacketHashes, recordIntegrityVerified }) {
+export function acceptConvergenceReview({ record, packet, review, currentInputs, currentPacketHashes, recordIntegrityVerified, admission }) {
   need(recordIntegrityVerified === true, 'Unverified retained record');
   const i = packet?.identity;
   need(i, 'Missing packet');
-  const expected = convergencePacket({ record, inputs: i.inputs, packetHashes: i.packetHashes, authorSession: i.authorSession, reviewerSession: i.reviewerSession, ...(i.correction ? { correction: i.correction } : {}) });
+  const expected = convergencePacket({ record, admission, inputs: i.inputs, packetHashes: i.packetHashes, authorSession: i.authorSession, reviewerSession: i.reviewerSession, ...(i.correction ? { correction: i.correction } : {}) });
   need(equal(packet, expected) && equal(review?.identity, i) && equal(currentInputs, i.inputs) && equal(currentPacketHashes, i.packetHashes), 'Review identity or input drift');
   need(review.readOnly === true && text(review.reference) && Array.isArray(review.findings) && Array.isArray(review.observations) && Array.isArray(review.coverageLimitations) && Array.isArray(review.ledgerChecks), 'Incomplete receipt');
   need(['Verdict: No findings', 'Verdict: Findings'].includes(review.verdict) && (review.verdict === 'Verdict: No findings') === (review.findings.length === 0), 'Contradictory verdict');
@@ -278,24 +354,43 @@ export function acceptConvergenceReview({ record, packet, review, currentInputs,
   }
   const priorGap = record.entries.some((e) => equal(e.inputs, i.inputs) && e.coverageLimitations.some((l) => l.class === 'packet-gap'));
   if (i.correction) next.cumulativeCycles++;
+  if (amendmentRepair(next)) need(!record.entries.some(entry => entry.reference === review.reference),
+    "Amended receipt reference must be fresh");
   next.entries.push({ inputs: structuredClone(i.inputs), authorSession: i.authorSession, reviewerSession: i.reviewerSession, reference: review.reference, coverageLimitations: structuredClone(review.coverageLimitations), receipt: structuredClone(review) });
   const blockers = next.ledger.some((f) => f.status === 'open' && f.scope === 'in-scope' && f.severity !== 'Low');
   const action = gap && !priorGap && !bad ? 'repair-packet' : gap || bad || blockers ? 'blocked' : 'freeze-ready';
-  return { action, record: next, inputs: structuredClone(i.inputs), reference: review.reference, policy: record.passRule, planApproved: false, executionAuthorized: false, remoteAuthorized: false };
+  const decision = amendmentRepair(next) ? { action: "recorded", historicalAction: action } : { action };
+  return { ...decision, record: next, inputs: structuredClone(i.inputs), reference: review.reference, policy: record.passRule, planApproved: false, executionAuthorized: false, remoteAuthorized: false };
 }
 
 // Decision only: the caller retains observations and performs any authorized work.
-export function convergenceDecision({ record, operatorRecovery, authority, preflight, launchFailures, priorAttempt, repeated, contradictory, drift, validation, finding, currentInputs, authorizedPaths }) {
+export function convergenceDecision({ record, operatorRecovery, authority, preflight, launchFailures, priorAttempt, repeated, contradictory, drift, validation, finding, currentInputs, authorizedPaths, amendmentRequest }) {
   const authorityResult = { freeze: false, approval: false, execution: false, remote: false };
   const stop = (reason) => ({ action: 'stop', reason, options: ['inspect evidence', 'request disposition'], recommendation: 'inspect evidence', authority: authorityResult });
-  try { validateFixed(record); } catch { return stop('Invalid retained record'); }
+  const amendment = amendmentRequest ?? admissions.get(record)?.packet;
+  try {
+    validateFixed(record, Boolean(amendment));
+    if (amendment) {
+      need(!operatorRecovery, "Conflicting charter extensions");
+      const packet = convergencePacket({ ...amendment, record, inputs: currentInputs });
+      const admission = amendment.admission ?? admissions.get(record);
+      need((packet.identity.correction?.amendment || record.cumulativeCycles === 4) &&
+        admission.reservation.failures === launchFailures, "Invalid amendment launch");
+      if (launchFailures) need(admission.reservation.priorOutput === priorAttempt?.reference &&
+        admission.reservation.retryAuthorized === true, "Unverified amendment retry");
+    }
+  } catch { return stop('Invalid retained record'); }
   if (!text(authority?.reference) || !['write', 'validate', 'review'].every((key) => authority[key] === true)) return stop('Missing exact authority');
   if (preflight !== true || drift !== false || repeated !== false || contradictory !== false || validation !== 'pass') return stop('Preflight, drift, repetition, contradiction or validation');
   if (!count(launchFailures) || launchFailures >= 2) return stop('Launch retry exhausted');
   if (launchFailures === 1) {
+    if (!amendment && record.cumulativeCycles >= record.budget &&
+        !equal(currentInputs, record.entries.at(-1)?.inputs)) return stop('Correction budget exhausted');
     if (priorAttempt?.verified !== true || !text(priorAttempt.reference) || !equal(priorAttempt.binding, record.binding) || !equal(priorAttempt.inputs, currentInputs)) return stop('Missing matching verified prior launch');
     return { action: 'retry-launch', authority: authorityResult };
   }
+  if (amendment) return { action: record.cumulativeCycles === 4 ? 'repair-packet' : 'apply-validate-review',
+    cumulativeCycles: record.cumulativeCycles, authority: authorityResult };
   let ceiling;
   try {
     ceiling = correctionAllowance(operatorRecovery, record.change, "planning", currentInputs, record.budget, record.cumulativeCycles);

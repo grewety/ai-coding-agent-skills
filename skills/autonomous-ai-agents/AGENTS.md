@@ -20,6 +20,8 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 - At review, check phase limits, candidate and packet bindings against the private recovery journal. Keep `operator-recovery.mjs` byte-identical with delivery.
 
+- For charter amendments, follow [portable replay and package pinning](autonomous-implementation-review/references/worker-handoff.md#one-authorized-successor).
+
 - Report exact unsupported pilot predicates before dispatch or review export exposure. Preserve frozen bindings and sealed offline replay.
 
 - Portable core work follows `references/worker-handoff.md` without Hermes or Herdr. Delivery owns integrated-parent policy, contributor-contract alignment and continuation; qualified terminal adapters (`hermes`, `claude-code`, `codex`, `grok-build`) in `references/terminal-adapters.md` and `scripts/terminal-adapters.mjs` own native worker processes, non-argv prompt transport, process supervision and same-session interaction. Core artifact checks require independently retained request/runtime bindings and protected publisher roots; they never grant worker writes or qualification. With `replacementReadiness` verified, `resolveLegacyRouteRequest` retires `code-tab-phase-roles` and operator-selected Herdr pane dispatch (`status: "retired-route"`), without fallback or `.claude/agents` edits.

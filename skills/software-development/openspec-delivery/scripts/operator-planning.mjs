@@ -6,6 +6,9 @@ import { readBounded, separate, sha256, stableJson } from "./evidence-retention.
 import { need, observed, privateRecords, same, sealedObservation, text } from "./operator-records.mjs";
 import { planningLayout } from "./planning-inventory.mjs";
 import { chargedTokens, reviewAuthority, reviewBudget, reviewLedgerAnchor, reviewLedgerIdentity, reviewPacketCount, reviewProofMatches, reviewTokenReservation } from "./low-touch-policy.mjs";
+import { ancestor, commit, integratedPolicyContext, planningWorktree } from "./change-guard.mjs";
+import { git } from "./git-environment.mjs";
+import { privatePath } from "./agent-configuration.mjs";
 import { withinScope } from "./delivery-control.mjs";
 
 function grantMatches(grant, context, workspace) {
@@ -27,6 +30,66 @@ export function proposalInput(input, parent) {
     reviewRequested: request.kind === "goal-draft" || request.review === true };
 }
 
+const fingerprint = value => sha256(stableJson(value) + "\n");
+
+function qualifiedAmendment(input, context, workspace) {
+  const root = privateRecords(input.briefRecords ?? input.amendmentRecords, [input.repo, workspace]);
+  need(path.dirname(input.amendment.file) === root && path.dirname(input.charter.reviewEvidence.expect) === root && privatePath(input.amendment.file) &&
+    lstatSync(input.amendment.file).nlink === 1, "Missing independent amendment custody");
+  const admission = sealedObservation(input.amendment);
+  const { decision, originalGrant } = admission;
+  const { parent, target } = decision;
+  const policy = integratedPolicyContext(workspace, parent, target);
+  commit(workspace, originalGrant.policyRevision);
+  ancestor(workspace, originalGrant.policyRevision, parent);
+  const scripts = path.dirname(input.charter.verifier);
+  const packageFiles = ["orchestration-core", "review-schemas", "review-inputs", "review-candidate"];
+  const packageDigest = fingerprint(packageFiles.map(name => sha256(readBounded(path.join(scripts, name + ".mjs"), 1024 * 1024))));
+  const markers = policy.contractMarkers.filter(line => line.startsWith("<!-- openspec-charter-amendment:"));
+  const limits = policy.lowTouch;
+  need(limits?.phases.includes("planning") && admission.usage.limit <= limits.maxReviews &&
+    policy.directReviewer && policy.proofLevel === context.proofLevel &&
+    same(markers, ["<!-- openspec-charter-amendment: v1 " + packageDigest + " -->"]),
+    "Unintegrated charter amendment package");
+  return admission;
+}
+
+async function amendmentEvidence(input, context, workspace, retained, proof, reviewer, revision, admission) {
+  const { request, expect } = await reviewer.loadDirectInputs(proof.request, proof.expect);
+  const { decision, originalGrant, planningGrant } = admission;
+  need(context.lowTouch && context.directReviewer && context.proofLevel && request.mode === "approach" &&
+    same(expect.amendmentAdmission, admission) && admission.verifierSha256 === input.charter.verifierSha256 &&
+    admission.reviewerSha256 === proof.verifierSha256 && same(request.snapshot.record, retained.record) &&
+    same(request.worker.identity.inputs, context.inputs) && request.worker.identity.workspace === workspace &&
+    same(admission.modes, context.modes) && same(input.planningGrant, planningGrant) &&
+    observed(originalGrant) && originalGrant.write === true && originalGrant.validate === true &&
+    planningGrant.paths.every(file => planningLayout(context.change, true).includes(file) &&
+      (!context.intentDriven || file.startsWith(planningLayout(context.change, true).directory + "/"))),
+  "Amendment differs from independent grant, record, usage or reviewer");
+  const { parent, target } = decision;
+  const validation = validatedDraft({ ...input, workspace }, context);
+  const correction = request.snapshot.correction;
+  const before = correction?.beforeInputs ?? context.inputs;
+  const paths = new Set([...Object.keys(before), ...Object.keys(context.inputs)]);
+  need(validation && (!correction || correction.reference === validation.reference) &&
+    [...paths].every(file => before[file] === context.inputs[file] &&
+      (!correction || admission.beforeModes[file] === context.modes[file]) || planningGrant.paths.includes(file)),
+  "Amendment needs exact validated authorized inputs");
+  const live = async transition => {
+    const head = git(workspace, "rev-parse", "--verify", "HEAD^{commit}").trim();
+    const draft = planningWorktree(workspace, context.change, true);
+    const base = revision ? git(workspace, "rev-list", "--parents", "-n", "1", head).trim().split(" ") : [head];
+    need((revision ? same(base, [revision.plan, parent]) : head === parent) && context.parent === parent && context.target === target &&
+      same(draft.inputs, context.inputs) && same(draft.modes, context.modes) &&
+      same(sealedObservation(input.amendment), admission) && fingerprint(expect) === proof.expectSha256 &&
+      sha256(readBounded(proof.expect, 1024 * 1024)) === proof.expectSha256 &&
+      sha256(readBounded(proof.request, 1024 * 1024)) === proof.requestSha256,
+    "Amendment workspace, policy or proof drift");
+    await reviewer.currentAmendment(request, proof.expect, admission, transition);
+  };
+  return { request, expect, admission, live };
+}
+
 export async function charterObservation(input, context, proposal, workspace) {
   const selected = input.charter;
   need(selected && [input.repo, input.workspace].filter(Boolean).every((root) => separate(root, selected.verifier)) &&
@@ -36,6 +99,7 @@ export async function charterObservation(input, context, proposal, workspace) {
   // The entire package inventory is verified by the orchestrator at P8.
   need(observed(selected.inventory) && selected.inventory.match === true &&
     selected.inventory.verifierSha256 === selected.verifierSha256, "Missing matching qualified charter package inventory");
+  const custody = input.amendment && qualifiedAmendment(input, context, workspace.workspace);
   const core = await import(pathToFileURL(selected.verifier).href);
   const retained = sealedObservation(selected.observation);
   need(retained.record?.change === context.change && retained.record.goal === proposal.goal &&
@@ -44,6 +108,11 @@ export async function charterObservation(input, context, proposal, workspace) {
     same(retained.record.binding, input.planningGrant.reviewBinding) &&
     (!context.lowTouch || same(retained.planningModes, context.modes)), "Charter differs from the fixed grant, goal or qualified reviewer");
   checkCharterBinding(input.operatorRecovery, retained.record, context.inputs, true);
+  const amended = Boolean(input.amendment);
+  need(!input.correction?.amendmentRequest && !retained.admission &&
+    (amended ? context.directReviewer && !input.operatorRecovery : !retained.packet?.identity?.correction?.amendment &&
+      (retained.record.recoveryBinding || retained.record.cumulativeCycles !== 4)), "Missing independent amendment evidence");
+  let amendment;
   let reviewProof;
   if (context.directReviewer) {
     const proof = selected.reviewEvidence;
@@ -53,7 +122,21 @@ export async function charterObservation(input, context, proposal, workspace) {
       sha256(readBounded(proof.verifier, 1024 * 1024)) === proof.verifierSha256 &&
       sha256(readBounded(proof.request, 1024 * 1024)) === proof.requestSha256 &&
       sha256(readBounded(proof.expect, 1024 * 1024)) === proof.expectSha256, "Missing exact Direct-CLI charter evidence");
-    const { reviewCommand } = await import(pathToFileURL(proof.verifier).href);
+    const reviewer = await import(pathToFileURL(proof.verifier).href);
+    const { reviewCommand } = reviewer;
+    if (amended) {
+      amendment = await amendmentEvidence(input, context, workspace.workspace, retained, proof, reviewer, proposal.revision, custody);
+      if (input.proposal.phase === "correct") {
+        const { request, expect, live } = amendment;
+        need(!expect.statusSha256 && !retained.review, "Already reviewed amendment");
+        if (request.snapshot.priorLaunches.length) {
+          await reviewer.verifyAmendmentRetry(request, expect, proof.exportDirectory);
+        }
+        await live();
+        return core.convergenceDecision({ ...input.correction, record: request.snapshot.record,
+          authority: input.planningGrant, currentInputs: context.inputs });
+      }
+    }
     const replay = await reviewCommand(["--verify", "--request", proof.request, "--expect", proof.expect,
       "--export", proof.exportDirectory, "--output", proof.output]);
     need(replay.phase === "complete" && reviewProofMatches(context, replay) &&
@@ -62,16 +145,22 @@ export async function charterObservation(input, context, proposal, workspace) {
     if (context.proofLevel) {
       const request = JSON.parse(readBounded(proof.request, 1024 * 1024));
       const expect = JSON.parse(readBounded(proof.expect, 1024 * 1024));
-      need(request.mode === "approach" && request.policy?.parent === context.parent && request.policy.target === context.target &&
+      need(request.mode === "approach" && request.policy?.parent === context.parent && request.policy.target === (amendment?.admission.decision.target ?? context.target) &&
         request.worker.identity.change === context.change && same(request.worker.identity.inputs, context.inputs) &&
         same(request.policy.planningModes, context.modes) && same(request.snapshot.record, retained.record) &&
         expect.proofLevel === context.proofLevel && /^[a-f0-9]{64}$/.test(expect.statusSha256 ?? "") &&
         sha256(readBounded(proof.request, 1024 * 1024)) === proof.requestSha256 &&
         sha256(readBounded(proof.expect, 1024 * 1024)) === proof.expectSha256,
       "Direct-CLI planning proof does not bind the current integrated parent and full raw planning identity");
+      if (amendment) {
+        const entry = replay.approach.record.entries.at(-1);
+        need(same(entry.receipt.identity, retained.packet?.identity) &&
+          same(retained.currentPacketHashes, entry.receipt.identity.packetHashes),
+        "Amended packet differs from the full replayed identity");
+      }
       reviewProof = { proofLevel: replay.proofLevel, coverage: replay.coverage, reviewedPlan: replay.result.native.identity,
         statusSha256: expect.statusSha256, reference: replay.result.native.reference, session: replay.sessions[0],
-        zeroWaiver: replay.approach?.action === "freeze-ready" && replay.result.native.findings.length === 0 &&
+        zeroWaiver: (amendment ? replay.approach.historicalAction : replay.approach?.action) === "freeze-ready" && replay.result.native.findings.length === 0 &&
           replay.result.native.coverageLimitations.every(({ class: kind }) =>
             ["declared-deferral", "containment-boundary"].includes(kind)) &&
           !replay.approach.record.ledger.some(({ scope, status }) => scope === "in-scope" && status === "open") };
@@ -84,7 +173,18 @@ export async function charterObservation(input, context, proposal, workspace) {
     "Compact correction binding differs");
     review = { ...review, identity: { ...retained.packet.identity } };
   }
-  const accepted = core.acceptConvergenceReview({ ...retained, review, currentInputs: context.inputs });
+  const accepted = core.acceptConvergenceReview({ ...retained, review, currentInputs: context.inputs,
+    admission: amendment?.admission });
+  if (amendment) {
+    try {
+      await amendment.live(accepted.record);
+      accepted.action = accepted.historicalAction === "freeze-ready" && !reviewProof.zeroWaiver ?
+        "blocked" : accepted.historicalAction;
+    }
+    catch (error) {
+      return { ...accepted, action: "blocked", reason: error.message, transition: fingerprint(accepted.record) };
+    }
+  }
   if (input.proposal.phase !== "correct" && input.operatorRecovery && accepted.action === "freeze-ready") {
     const open = accepted.record.ledger.some(item => item.scope === "in-scope" && item.status === "open");
     if (!context.proofLevel) {
@@ -157,6 +257,7 @@ function validatedDraft(input, context) {
 
 export function proposalFreeze({ input, context, policy, proposal, workspace, charter }) {
   const stop = (reason) => ({ action: "stop", reason, proposal, workspace, policy,
+    ...(charter?.transition ? { transition: charter.transition, record: charter.record } : {}),
     ...(charter?.reviewProof ? { reviewProof: charter.reviewProof } : {}), planApproved: false, executionAuthorized: false });
   const validation = validatedDraft({ ...input, workspace: workspace.workspace }, context);
   if (!validation) return stop("NATIVE_VALIDATION_PENDING");

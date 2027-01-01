@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import { stageConfig } from "./review-direct-adapters.mjs";
 import { directReviewBoundary, checkedHostConfig, replayDirectPackets, workerSessions, createDirectInputLoader, createDirectPacket, createReviewCommands, createRuntimeSettingsValidator, pinnedFallbackRuntime, preparationSource, reviewCli } from "./review-preflight.mjs";
-import { reviewScopeDigest } from "./review-schemas.mjs";
+import { amendmentRepair, reviewScopeDigest, validateAmendmentAdmission } from "./review-schemas.mjs";
 import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 import { privatePath, recordsPath, resolveRecordsLayout } from "./agent-configuration.mjs";
 import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { convergenceDecision } from "./orchestration-core.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { bindAmendment, convergenceDecision, convergencePacket } from "./orchestration-core.mjs";
 import { legacyReviewArtifacts, directReviewArtifacts, legacyReviewStatus, receiptContext, reviewPrompt } from "./review-direct-receipt.mjs";
 import { buildExport, checkExport, checkSealedDirectory, digest, equal, hash, jsonBytes, need, parseStrictJson,
   git, protectedParent, readJson, reviewPolicy, reviewRepositoryRoots, sealDirectories, separate, totalLimit, utf8, validateReviewRequest } from "./review-inputs.mjs";
@@ -230,9 +230,99 @@ export async function runReview({ request, expect, prepared, directory, excluded
 const settingsFromRuntime = createRuntimeSettingsValidator({ digest, directReviewSettings, reviewerProvider, reviewerHelp, reviewBackends });
 const directPacket = createDirectPacket({ verifyDirectPacket, receiptContext, ReceiptFramingError });
 
-const loadDirectInputs = createDirectInputLoader({
-  readJson, validateReviewRequest, digest, settingsFromRuntime, reviewProofLevels, usdMicros,
-});
+// The private expectation travels separately from the reviewer's request.
+export async function loadDirectInputs(requestFile, expectFile) {
+  const retained = await readJson(expectFile);
+  const { amendmentAdmission, ...ordinary } = retained;
+  const load = createDirectInputLoader({
+    readJson: file => file === expectFile ? ordinary : readJson(file),
+    validateReviewRequest, digest, settingsFromRuntime, reviewProofLevels, usdMicros,
+  });
+  const result = await load(requestFile, expectFile);
+  const { request } = result;
+  const { record, correction, priorLaunches } = request.snapshot;
+  if (request.mode !== "approach" || (!correction?.amendment && !amendmentRepair(record))) {
+    need(amendmentAdmission === undefined, "Unexpected amendment custody");
+    return result;
+  }
+  const { workspace, inputs } = request.worker.identity;
+  const root = path.dirname(expectFile);
+  need(privatePath(root) && separate(root, workspace), "Missing private amendment records");
+  const { value } = await trustedJson(expectFile, [workspace, requestFile], true);
+  need(equal(value, retained), "Amendment expectation changed");
+  const a = amendmentAdmission;
+  validateAmendmentAdmission(request, ordinary, a);
+  const { planningGrant: grant, usage } = a;
+  need(a.verifierSha256 === hash(await readClosed(fileURLToPath(new URL("./orchestration-core.mjs", import.meta.url)))) &&
+    a.reviewerSha256 === hash(await readClosed(fileURLToPath(import.meta.url))), "Unqualified amendment verifier");
+  if (record.cumulativeCycles === 4) {
+    const first = a.first;
+    need(first?.workspace === workspace && first.lease === a.lease && first.usage.limit === usage.limit &&
+      first.usage.reviews < usage.reviews && first.planningGrant.minutesUsed <= grant.minutesUsed &&
+      equal(first.originalGrant, a.originalGrant) && first.integrationRef === a.integrationRef &&
+      first.verifierSha256 === a.verifierSha256 && first.reviewerSha256 === a.reviewerSha256 &&
+      digest(a.reservation.firstStatusSha256), "Missing consumed first review for amendment repair");
+    const prior = a.firstProof;
+    const pin = await readJson(prior.expect);
+    const original = await readJson(prior.request);
+    need(pin.statusSha256 === a.reservation.firstStatusSha256 && equal(pin.amendmentAdmission, first) &&
+      original.snapshot.record.cumulativeCycles === 3 && original.session === first.reservation.session &&
+      hash(jsonBytes(original)) === first.requestSha256, "First amendment proof differs");
+    const replay = await reviewCommand(["--verify", "--request", prior.request, "--expect", prior.expect,
+      "--export", prior.export, "--output", prior.output]);
+    need(replay.approach?.historicalAction === "repair-packet" && equal(replay.approach.record, record),
+      "Missing first amendment packet gap");
+  }
+  if (priorLaunches.length) {
+    const [prior] = priorLaunches;
+    const old = await readJson(prior.expect);
+    const previous = old.amendmentAdmission;
+    need(a.reservation.retryAuthorized === true && a.reservation.priorOutput === prior.output &&
+      a.reservation.priorStatusSha256 === old.statusSha256 && digest(old.statusSha256) &&
+      previous.reservation.failures === 0 && previous.lease === a.lease && equal(previous.decision, a.decision) &&
+      previous.usage.reviews + 1 === usage.reviews && previous.usage.limit === usage.limit &&
+      previous.usage.spendSha256 !== usage.spendSha256 && equal(previous.originalGrant, a.originalGrant) &&
+      previous.integrationRef === a.integrationRef &&
+      previous.planningGrant.minutesUsed <= grant.minutesUsed, "Unverified prior amendment attempt");
+  }
+  const packet = { inputs, packetHashes: { request: a.requestSha256 }, authorSession: request.worker.authority.authorSession,
+    reviewerSession: request.session, correction: correction ?? undefined };
+  bindAmendment(record, { ...a, packet });
+  convergencePacket({ record, ...packet });
+  return { request, expect: retained };
+}
+
+export async function verifyAmendmentRetry(request, expect, directory) {
+  need(request.snapshot.priorLaunches.length === 1 && expect.amendmentAdmission,
+    "Missing prior amendment launch");
+  const prepared = await checkExport(directory, expect.exportSha256, request);
+  await checkPrior(request, expect, prepared);
+}
+
+export async function currentAmendment(request, expectFile, admission, transition, output) {
+  const { workspace, change } = request.worker.identity;
+  const file = path.join(path.dirname(expectFile), change + ".current.json");
+  const { value: current } = await trustedJson(file, [workspace, expectFile], true);
+  const { integrationRef, decision, at } = admission;
+  const now = Date.now();
+  need(Date.parse(at) <= now && now < Date.parse(decision.expiresAt) &&
+    /^refs\/(?:heads|remotes)\/[a-zA-Z0-9._/-]+$/.test(integrationRef) &&
+    utf8(git(workspace, "rev-parse", "--verify", integrationRef + "^{commit}")).trim() === decision.target,
+  "Expired decision or moved integration tip");
+  if (!transition) {
+    const expected = output ? { ...admission, dispatch: { output, attempt: request.worker.identity.attempt } } : admission;
+    need(equal(current, expected), "Stale or unavailable charter reservation");
+    return;
+  }
+  const { reservation, settlement, ...fixed } = current;
+  need(equal({ ...fixed, reservation: admission.reservation }, admission) &&
+    equal(reservation, { ...admission.reservation, state: "consumed", chargedSha256: hash(jsonBytes(transition)) }) &&
+    settlement?.reviews === admission.usage.reviews + 1 && settlement.reviews <= admission.usage.limit &&
+    digest(settlement.spendSha256) && settlement.spendSha256 !== admission.usage.spendSha256 &&
+    settlement.statusSha256 === (await readJson(expectFile)).statusSha256 &&
+    Number.isFinite(settlement.minutesUsed) && settlement.minutesUsed >= admission.planningGrant.minutesUsed &&
+    settlement.minutesUsed < admission.planningGrant.minutes, "Missing current consumed amendment or settlement");
+}
 
 const packetCaptureName = (index, second = false) => `${index + 1}${second ? "-second" : ""}.jsonl`;
 
@@ -407,6 +497,11 @@ async function directCommand(command, mode, options) {
   const { identity: { workspace, change }, evidenceRoots } = request.worker;
   const { packetRetry } = request;
   const source = await preparationSource(command, options, request);
+  const checkCurrent = async () => {
+    if (expect.amendmentAdmission) await currentAmendment(request, expectFile,
+      expect.amendmentAdmission, undefined, command === "--mode" ? directory : undefined);
+  };
+  if (command !== "--verify") await checkCurrent();
   const needsLayout = command !== "--verify" && (!hostOverride || projectOption ||
     source && path.basename(workspace) === change + "-candidate");
   const project = needsLayout ? projectOption ?? (source ?
@@ -418,6 +513,9 @@ async function directCommand(command, mode, options) {
   const policy = request.standalone
     ? { directReviewer: true, proofLevel: "whole-file-read" }
     : await reviewPolicy(request);
+  if (expect.amendmentAdmission) need(policy?.directReviewer && policy.proofLevel &&
+    policy.phases.includes("planning") && expect.amendmentAdmission.usage.limit <= policy.maxReviews,
+  "Integrated review policy does not cover the charter amendment");
   const { proofLevel, versioned, localFix, citation, localRoots, excluded } = directReviewBoundary(request, expect, policy, command, options);
   const loadEvidence = async () => {
     const retry = packetRetry ? await retainedPacketRetry(request, expect, exportDirectory, verifyDirect) : null;
@@ -521,6 +619,7 @@ async function directCommand(command, mode, options) {
     spendContext.excluded.push(...repositoryRoots);
     await writeReviewAdmission({ ...spendContext, template }, checkEnvironment);
   }
+  await checkCurrent();
   const spend = admission ? await checkReviewSpend(spendContext) : null;
   if (spend) checkEnvironment(spend);
   if (["--check", "--admit"].includes(command)) return { exportSha256: expect.exportSha256, packets: prepared.manifest.packets.length,
@@ -537,6 +636,7 @@ async function directCommand(command, mode, options) {
     const retained = await trustedJson(hostFile, excluded);
     need(retained.configurationSha256 === configurationSha256, "Direct-CLI host configuration pin differs");
   };
+  await checkCurrent();
   return withDirectReviewSettlement(spend, failover => directLaunch({
     fallbackObserved, paidObserved, failover, checkHostPin, directory, request, expect, prepared,
     secondObserved, tokenLimits: spend.tokenLimits, pairedReservation: spend.pairedReservation,

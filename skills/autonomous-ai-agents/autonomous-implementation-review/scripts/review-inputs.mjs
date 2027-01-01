@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { chmod, lstat, mkdir, opendir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { readGitText as readText, relocatedPlan, reviewDiff, simpleGitConfig } from "./review-direct-supervisor.mjs";
@@ -11,7 +11,7 @@ import { intentAdrAdopted, planningBudget, planningLayout, validatePlanningInput
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel, sha256Value as digest } from "./low-touch-policy.mjs";
 import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
 import { fixInputValidators, createCandidatePlanExporter, deduplicateAttachments, packetize } from "./orchestration-core.mjs";
-import { createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
+import { amendmentRepair, createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
 import { localFixInputs, bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
   parseReviewDiff, parseReviewTree, parseWorktreeRoots, reviewDiffFilters } from "./run-implementer.mjs";
 
@@ -26,6 +26,17 @@ export { fileLimit, maxPackets, sha, totalLimit };
 
 export function createFixInputValidators(options) {
   return fixInputValidators(git, options);
+}
+
+export function amendmentPackage() {
+  const sources = ["orchestration-core", "review-schemas", "review-inputs", "review-candidate"];
+  return hash(jsonBytes(sources.map(name => hash(readFileSync(new URL("./" + name + ".mjs", import.meta.url))))));
+}
+
+export function amendmentPolicy(source) {
+  const markers = source.split(/\r?\n/).slice(0, 12).filter(line => line.startsWith("<!-- openspec-charter-amendment:"));
+  need(markers.length === 1 && markers[0] === "<!-- openspec-charter-amendment: v1 " + amendmentPackage() + " -->",
+    "Missing integrated charter amendment package");
 }
 
 export async function readJson(filename, limit = totalLimit, sealed = false) {
@@ -365,6 +376,9 @@ async function readReviewPolicy(request) {
   if (!entry) { need(!binding, "Missing integrated root policy"); return null; }
   need(regular(entry), "Expected regular root policy");
   const rootContract = utf8(reviewBlobs(workspace, [entry], 4 * 1024 * 1024).get(entry.oid));
+  if (mode === "approach" && (request.snapshot.correction?.amendment || amendmentRepair(request.snapshot.record))) {
+    amendmentPolicy(rootContract);
+  }
   const markers = rootContract.split("\n");
   need(request.reviewProtocol !== "incremental-v1" || markers.includes("<!-- openspec-review-protocol: incremental-v1 -->"),
     "Integrated parent has not adopted the incremental review protocol");
@@ -783,6 +797,11 @@ async function buildReviewExport(request) {
     if (policy?.intentAdr) verifyAdrInventory(layout, planning, (name) => utf8(files.get("plan/" + name)));
     if (custom) need(equal(modes, request.policy.planningModes), "Planning worktree file mode drift");
     const { charter, ledger, goal, binding, budget, cumulativeCycles } = s.record;
+    if (s.correction?.amendment || amendmentRepair(s.record)) {
+      const amendment = s.correction?.amendment ?? s.record.entries.at(-1).receipt.identity.correction.amendment;
+      need(custom && amendment.successorSha256 === hash(jsonBytes({ inputs, modes })),
+        "Exported planning inventory differs from the charter amendment");
+    }
     addContext({ charter, ledger, goal, binding, budget, cumulativeCycles,
       ...(request.receiptSchemaVersion === 2 ? { correction: s.correction } : {}) });
     packets = [{ paths: common.sort(), units: [] }];

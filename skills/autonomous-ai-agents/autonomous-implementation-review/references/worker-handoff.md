@@ -325,8 +325,8 @@ policy. They do not select that policy or alter the strict procedure above. Befo
 launch, supply a fixed `change`, `goal`, `passRule: "charter-v1"`, positive
 `budget` at most three, and `charter` with unique string arrays `clauses`,
 `boundaries`, `tasks` and `gates`. The latter two are the actual reviewed task IDs
-and named executable gates, not invented exceptions. The binding has exactly
-`route: "terminal-adapter"`, `qualified`, `independent`, `readOnly` all true,
+and named executable gates, not invented exceptions. The binding has a qualified
+`route` (terminal-adapter or direct-cli), `qualified`, `independent`, `readOnly` all true,
 `client`, `model`, and `permissions: ["read"]`. The client must have an existing
 qualified adapter record permitting the approach-reviewer role. Verify these observations and the
 actual route independently before calling: the check cannot qualify a route or
@@ -379,6 +379,40 @@ For each fresh review enumerate and hash every planning input and packet evidenc
 For a blocker, `convergenceDecision` checks the retained record, exact grant observation (`reference`, `write`, `validate`, `review`), positive preflight, launch-failure count, drift/repetition/contradiction observations, validation status, grounded finding and authorized paths. The caller must independently verify each observation and the fixed route; the helper cannot authenticate them. A single failed or timed-out launch may retry once on the same binding, with no correction charge; a second failure stops. Only an authorized routine remedy may proceed: apply it in authorized planning paths, retain before and after hashes and consumed count, run strict OpenSpec and metadata validation, then create a fresh complete packet and review. A failed validation, unexplained drift, repeated or contradictory finding, non-routine decision, exhausted narrower or record budget, or missing authority stops. Never reset counts on resume, substitute a route, or request an operator relay for an already-granted routine correction. Retain a stop decision card with the reason, two to four options and a recommendation.
 
 `freeze-ready` never freezes or approves a plan, authorizes execution, or grants remote writes. Freeze requires separate commit authority; exact-plan approval binds the frozen SHA and digest. Existing candidate review and publication gates remain unchanged.
+
+### One authorized successor
+
+The portable core replays exhausted charter histories. The Direct-CLI verifier
+binds amendment receipts to private admissions. Keep the integrated package
+pin in sync with all four review scripts listed in `amendmentPackage` and
+test historical replay separately from live admission.
+
+After three charged charter-v1 corrections on a budget of three, the Supervisor
+may present one operator-authorized successor under integrated policy. Keep the
+original record, including clean receipts and packet repairs. Replay each full
+identity and ledger check from the initial review. No finding is required for
+this separate decision. Preserve ordinary finding checks and narrower stops.
+
+Use canonical sorted JSON with a final LF and SHA-256 throughout. The private
+decision has exactly `schemaVersion: 1`, `reference`, `change`, `parent`, `target`,
+`predecessorSha256`, `beforeSha256`, `successorSha256` and canonical UTC
+`expiresAt`. Hash the entire predecessor record and each inventory as
+`{inputs, modes}`, including config, metadata and tasks. Put the same terms
+in `correction.amendment`, replacing `expiresAt` with `decisionSha256` over
+the full private decision. Retain strict and metadata validation against
+the exact changed draft. Use a fresh independent session on the fixed binding.
+
+The portable packet and receipt checks take the separate `admission` observation.
+For Direct-CLI use receipt schema 2 and a private `amendmentAdmission` in the
+independent expectation. Keep the decision, grant, reservation and spend evidence
+outside exports. The export includes the correction and the receipt binds
+`correctionSha256`. Compare the reconstructed full packet during replay.
+A successful historical check returns `recorded` and `historicalAction`.
+It cannot establish current authority. Retain four cumulative corrections
+with the original budget unchanged even on blockers or a packet gap. After
+a first gap only, supply the charged record with unchanged inputs and a null
+correction for one fresh packet review. A second gap stops. No fifth
+correction is available. The helpers perform no durable writes or locking.
 
 ## Offline token admission
 

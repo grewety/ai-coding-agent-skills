@@ -7,6 +7,7 @@ import { absolute, canonical, equal, fields, jsonBytes, planningPrefix, relative
 export { absolute, canonical, equal, fields, jsonBytes, planningPrefix, relative, separate, utf8 };
 export { fileLimit, scanExport, sha, within } from "./run-implementer.mjs";
 
+export const amendmentRepair = record => record?.cumulativeCycles === 4 && !record.recoveryBinding;
 export const charterReadOnlyBoundary = 'Read-only reviewer cannot execute shell commands or rehash external files';
 export const changeName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const uuid = (s) => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
@@ -20,6 +21,44 @@ export function legacyReviewIdentity(record) {
   const { containmentTier, osDriver } = record;
   need(containmentTier === "a" && osDriver === "linux-bwrap", "Unsupported legacy review transport metadata");
   return { containmentTier, osDriver };
+}
+
+export function validateAmendment(value) {
+  fields(value, ["schemaVersion", "reference", "change", "parent", "target", "decisionSha256",
+    "predecessorSha256", "beforeSha256", "successorSha256"], "charter amendment");
+  need(value.schemaVersion === 1 && text(value.reference) && changeName.test(value.change) &&
+    [value.parent, value.target].every(id => typeof id === "string" && /^[a-f0-9]{40}$/.test(id)) &&
+    [value.decisionSha256, value.predecessorSha256, value.beforeSha256, value.successorSha256].every(digest),
+  "Invalid charter amendment");
+}
+
+export function validateAmendmentAdmission(request, expect, a) {
+  const { record, authority, priorLaunches } = request.snapshot;
+  const { workspace } = request.worker.identity;
+  fields(a, ["schemaVersion", "workspace", "integrationRef", "decision", "reservation", "beforeModes", "modes",
+    "verifierSha256", "reviewerSha256", "planningGrant", "originalGrant", "requestSha256", "lease", "usage",
+    "status", "at", ...(record.cumulativeCycles === 4 ? ["first", "firstProof"] : [])], "amendment admission");
+  fields(a.usage, ["reviews", "limit", "spendSha256"], "amendment usage");
+  const grant = a?.planningGrant;
+  const usage = a?.usage;
+  need(a?.schemaVersion === 1 && a.requestSha256 === expect.requestSha256 &&
+    a.workspace === workspace && a.decision.parent === request.policy.parent && a.decision.target === request.policy.target &&
+    equal(a.modes, request.policy.planningModes) && typeof a.lease === "string" && a.lease.trim() &&
+    digest(usage?.spendSha256) &&
+    Number.isSafeInteger(usage.reviews) && usage.reviews >= record.entries.length &&
+    Number.isSafeInteger(usage.limit) && usage.reviews < usage.limit &&
+    [grant, a.originalGrant].every(g => g?.verified === true && g.workspace === workspace && g.change === record.change &&
+      g.write === true && g.validate === true && text(g.stop) && Array.isArray(g.paths) &&
+      Number.isFinite(g.minutesUsed) && g.minutesUsed >= 0 &&
+      g.corrections === 3 && equal(g.reviewBinding, record.binding) && g.review === true) &&
+    grant.policyRevision === request.policy.parent && grant.stopReached === false &&
+    a.originalGrant.stopReached === false && a.originalGrant.minutes === grant.minutes &&
+    a.originalGrant.minutesUsed <= grant.minutesUsed && a.originalGrant.reference === grant.reference &&
+    equal(a.originalGrant.paths, grant.paths) && grant.reference !== a.decision.reference &&
+    Number.isFinite(grant.minutes) && a.originalGrant.stop === grant.stop &&
+    grant.minutesUsed < grant.minutes && authority.reference === grant.reference &&
+    ["write", "validate", "review"].every(key => grant[key] === true && authority[key] === true) &&
+    a.reservation.failures === priorLaunches.length, "Unverified amendment custody or remaining limits");
 }
 
 export function createReviewValidation({ plain, digest, maxPackets, validateRequest, validatePlanningInputs, sha, canonical }) {
@@ -145,7 +184,16 @@ export function createReviewValidation({ plain, digest, maxPackets, validateRequ
         "cumulativeCycles", "entries", "ledger"], "convergence record", ["recoveryBinding"]);
       fields(s.record.charter, ["clauses", "boundaries", "tasks", "gates"], "review charter");
       if (s.correction !== null) fields(s.correction, ["verified", "reference", "strictExitCode", "metadataExitCode",
-        "beforeInputs", "amendedInputs"], "planning correction");
+        "beforeInputs", "amendedInputs"], "planning correction", ["amendment"]);
+      if (s.correction?.amendment !== undefined || amendmentRepair(s.record)) {
+        const amendment = s.correction?.amendment ?? s.record.entries.at(-1)?.receipt?.identity?.correction?.amendment;
+        validateAmendment(amendment);
+        need(request.receiptSchemaVersion === 2 && s.record.binding.route === "direct-cli" &&
+          !request.packetRetry && amendment.change === w.identity.change && request.policy?.parent === amendment.parent &&
+          request.policy.target === amendment.target && request.policy.planningModes &&
+          (s.record.cumulativeCycles === 4 ? s.correction === null : s.record.cumulativeCycles === 3 && s.record.budget === 3),
+        "Unsupported charter amendment request");
+      }
       need(s.record?.change === w.identity.change && (s.record.binding?.client === "claude-code" || s.record.binding?.route === "direct-cli") &&
         Array.isArray(s.priorLaunches) && s.priorLaunches.length <= 1 &&
         (s.correction === null || plain(s.correction)), "Invalid approach identity");
@@ -361,6 +409,7 @@ export function reviewScopeDigest(request, expect, qualifications, identityPin, 
   const { schemaVersion, explicit, generator, runtime, proofLevel, secondOpinionRuntime } = expect;
   return jsonHash({ authority, acceptance, scope, nonGoals, fileAcceptance: request.fileAcceptance,
     ...(identityPin ? { ledgerIdentity: identityPin, budget } : {}),
+    ...(expect.amendmentAdmission && { amendmentAdmissionSha256: jsonHash(expect.amendmentAdmission) }),
     ...(expect.apiKeyFailover && { apiKeyFailover: expect.apiKeyFailover }),
     ...(runtime?.client === "claude" && expect.fallbackRuntime && { fallbackRuntime: expect.fallbackRuntime }),
     ...qualifications, ...(secondOpinionRuntime && { secondOpinion: true, implementerFamily: request.implementerFamily,
