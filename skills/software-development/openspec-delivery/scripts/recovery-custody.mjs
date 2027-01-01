@@ -37,10 +37,12 @@ function verifyRule(input, request, ledger) {
   const rules = integrated.contractMarkers.filter(line => line.startsWith("<!-- openspec-operator-recovery:"));
   need(rules.length === 1 && rules[0] === marker,
     "Recovery policy is not independently integrated");
-  if (original.lowTouch) {
+  const grant = input.event?.grant;
+  const direct = grant?.route?.route === "direct-cli" || grant?.actions?.includes("review");
+  if (original.lowTouch || direct || policy.ledgerRoot) {
     need(policy.ledgerRoot && policy.changeIdentity && policy.ledgerIdentity && policy.hostSha256,
       "Missing historical review ledger and host pins");
-    return { custom: true, spend: locked => recoverySpend(policy, request.held, original.lowTouch,
+    return { custom: Boolean(original.lowTouch), spend: locked => recoverySpend(policy, request.held, original.lowTouch ?? {},
       [input.repo, ledger, input.workspace].filter(Boolean), locked, request.trust.key.sha256) };
   }
   return { custom: false };
@@ -124,7 +126,9 @@ export function recoveryBoundary(command, input) {
       need(input.observation && same(sealedObservation(input.observation), input.event),
         "Missing or mismatched retained recovery observation");
     }
-    const result = applyRecovery(request, input.event, spend && (() => spend(true)), { repo: input.repo, custom });
+    const { repo, observation, finishCheckpoint, finishRemote } = input;
+    const result = applyRecovery(request, input.event, spend && (() => spend(true)),
+      { repo, custom, observation, finishCheckpoint, finishRemote });
     return { head: result.head, pending: result.pending, assessment: result.assessment,
       open: result.obligations.map(item => item.finding.id), authorized: false };
   }
@@ -150,7 +154,12 @@ export function recoveryBoundary(command, input) {
   }
   if (publication.has(command)) {
     const inputs = publicationInputs(command, input, custom);
-    recoveryGate(request, "publish", inputs, { candidate: publicationCandidate(command, input, custom, state.candidate) });
+    const archive = ["archive-change", "stamp-promoted-specs"].includes(command);
+    if (archive && state.integration) need(input.base === state.integration.integrated,
+      "Archive base differs from authenticated integration");
+    const candidate = archive && state.integration ? state.integration.candidate :
+      publicationCandidate(command, input, custom, state.candidate);
+    recoveryGate(request, "publish", inputs, { candidate });
     need(!input.reviewAcceptance?.conditions && !input.approval?.conditions && !input.grant?.conditions, "Conditional plan cannot publish");
   }
   if (state.obligations.length) {

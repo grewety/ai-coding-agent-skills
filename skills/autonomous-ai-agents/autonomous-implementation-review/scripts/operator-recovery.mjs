@@ -209,6 +209,7 @@ function transition(state, held, policy, key, event) {
     "Stale recovery history");
   const snapshot = revocations(event.revocations, key, time, state.snapshot);
   const current = effective(held, state, time, snapshot);
+  requireEvidence(!state.integration, "Recovery is sealed at integration");
   if (["repair", "close"].includes(envelope.kind)) {
     requireEvidence(envelope.previous === state.head && !state.pending && time < held.deadline,
       "Stale remediation history");
@@ -228,7 +229,15 @@ function transition(state, held, policy, key, event) {
     const balances = grant.spend ? reconcileRecoverySpend(held, current, grant.spend) : current;
     const card = recoveryCard(balances, {}, time);
     requireEvidence(!card.blockers.length, "Unresolved non-cycle blockers");
-    if (grant.kind === "assess") {
+    if (grant.kind === "integration") {
+      requireEvidence(!grant.additions && !grant.actions && !grant.disposition &&
+        revision(state.candidate) && grant.candidate === state.candidate && same(grant.inputs, state.inputs) &&
+        !state.obligations.length && !state.repair && (!state.deferred.length || state.closure?.candidate === state.candidate) &&
+        [grant.published, grant.mergeCommit, grant.integrated].every(revision) &&
+        [grant.evidence, grant.checkpoint, grant.remote].every(digest) && text(grant.finishReference),
+      "Missing exact source closure or integrated finish evidence");
+      state.integration = grant;
+    } else if (grant.kind === "assess") {
       const route = grant.route;
       requireEvidence(route.qualified === true && route.readOnly === true && text(route.family) &&
         route.family !== held.authorFamily && text(route.session) && !state.sessions.includes(route.session) &&
@@ -507,19 +516,25 @@ export function conditionalReview(request, review) {
   return { ...review, action: "conditional-local", conditions };
 }
 
-function allowance(request, change, phase, inputs, action) {
+function allowance(request, change, phase, inputs, action, completed = false) {
   requireEvidence(!request.offline && change === request.held.change && phase === request.held.phase,
     "Recovery phase or change mismatch");
   const state = inspectRecovery(request);
-  requireEvidence(!state.pending && same(inputs, state.inputs) &&
-    state.active.some(item => item.kind === "cycles" && item.actions.includes(action)) &&
-    !recoveryCard({ ...request.held, ...state }).blockers.length, "Missing current phase allowance");
+  requireEvidence(!state.pending && same(inputs, state.inputs), "Missing current phase allowance");
+  const live = !state.integration && state.active.some(item => item.kind === "cycles" && item.actions.includes(action)) &&
+    !recoveryCard({ ...request.held, ...state }).blockers.length;
+  // Journal replay checked authority at each charge. A historical result
+  // can consume no more than those charges, even if its gates fail.
+  if (completed && phase !== "planning" && state.sources.length && (!live || state.limits.corrections < state.usage.corrections)) {
+    return { ...state, limits: { ...state.limits, corrections: state.usage.corrections } };
+  }
+  requireEvidence(live, "Missing current phase allowance");
   return state;
 }
 
-export function correctionAllowance(request, change, phase, inputs, base, used, head, history) {
+export function correctionAllowance(request, change, phase, inputs, base, used, head, history, completed = false) {
   if (!request) return base;
-  const state = allowance(request, change, phase, inputs, "correct");
+  const state = allowance(request, change, phase, inputs, "correct", completed);
   requireEvidence(request.held.limits.corrections === base && used >= request.held.usage.corrections &&
     (phase === "planning" ? used >= state.usage.corrections && used < state.limits.corrections :
       used === state.usage.corrections && head === state.candidate && state.sources.every((edge, index) => {
@@ -534,7 +549,7 @@ export function correctionAllowance(request, change, phase, inputs, base, used, 
   return state.limits.corrections;
 }
 
-export function reviewRecovery(request, scope, effective, inputs, anchored = false, finishBase) {
+export function reviewRecovery(request, scope, effective, inputs, anchored = false, finishBase, finishReference) {
   if (!request) return effective;
   const phase = scope.phase === "planning" ? "planning" : scope.phase === "execution" ? "review" : null;
   const held = request.held;
@@ -542,13 +557,24 @@ export function reviewRecovery(request, scope, effective, inputs, anchored = fal
   const state = inspectRecovery(request);
   requireEvidence(!request.offline && !state.pending && scope.change === held.change &&
     same(inputs, state.inputs) && (samePhase || anchored), "Review phase, inputs or history differ");
-  if (state.candidate) {
+  if (state.integration) {
+    requireEvidence(scope.phase === "finish" && finishBase === state.integration.integrated &&
+      finishReference === state.integration.finishReference && revision(scope.target) && scope.target !== finishBase,
+    "Closure review differs from authenticated integration");
+    effective = { ...effective, integratedBase: finishBase };
+  } else if (state.candidate) {
     requireEvidence(scope.phase === "execution" && scope.target === state.candidate ||
       scope.phase === "finish" && revision(scope.target) &&
         (scope.target === state.candidate || finishBase === state.candidate),
     "Review target differs from the current correction lineage");
   }
   const assessmentCharges = Object.fromEntries(resources.map(key => [key, state.usage[key] - held.usage[key]]));
+  if (!effective.budget && effective.mode === "explicit") {
+    // The exact single-run grant remains mandatory. No automatic count
+    // ceiling exists for this mode, even when a review increment is active.
+    return { ...effective, assessmentCharges, maxPackets: Math.min(effective.maxPackets ?? Infinity, held.limits.packets),
+      limitMicros: held.limits.usdMicros };
+  }
   if (!effective.budget && effective.mode === "auto-approved") {
     effective = { ...effective, limitMicros: Math.min(effective.limitMicros, held.limits.usdMicros),
       maxPackets: Math.min(effective.maxPackets ?? Infinity, held.limits.packets) };

@@ -90,8 +90,49 @@ export function directChange(repo, before, after, paths) {
     same(changedFiles(repo, before, after), paths);
 }
 
-export function applyRecovery(request, envelope, verifySpend, { repo, custom } = {}) {
+// The signed receipt pins the protected finish result and both of its
+// retained inputs. Recheck immutable Git facts before journaling the edge.
+function verifyIntegration(request, edge, { repo, custom, observation, finishCheckpoint, finishRemote }) {
+  const finish = sealedObservation(observation);
+  const checkpoint = sealedObservation(finishCheckpoint);
+  const remote = sealedObservation(finishRemote);
+  const { identity } = finish;
+  const { candidate, published, mergeCommit, integrated, finishReference } = edge;
+  const change = request.held.change;
+  need(edge.evidence === observation.sha256 && edge.checkpoint === finishCheckpoint.sha256 &&
+    edge.remote === finishRemote.sha256 && finish.checkpointSha256 === edge.checkpoint &&
+    finish.readback === finishRemote.file && finish.action === "prepare-closure" && finish.head === integrated &&
+    identity.repo === repo && identity.change === change && identity.policyRevision === request.trust.policy.parent &&
+    identity.candidate === published && checkpoint.verified === true && checkpoint.schemaVersion === 1 &&
+    checkpoint.kind === "protected-finish-checkpoint" && same(identity, checkpoint.identity) &&
+    finish.grantReference === finishReference && [remote, remote.implementation, remote.integrated].every(item =>
+      item.verified === true && same(identity, item.identity) && item.grantReference === finishReference) &&
+    remote.implementation.state === "MERGED" && remote.implementation.head === published &&
+    remote.implementation.mergeCommit === mergeCommit && digest(remote.integrated.gate?.sha256) &&
+    remote.integrated.mergeCommit === mergeCommit && remote.integrated.head === integrated,
+  "Integration differs from retained protected finish evidence");
+  for (const sha of [identity.plan, candidate, published, mergeCommit, integrated]) commit(repo, sha);
+  ancestor(repo, identity.plan, candidate);
+  ancestor(repo, published, mergeCommit);
+  ancestor(repo, mergeCommit, integrated);
+  const plan = planning(repo, identity.plan, change, custom);
+  const reviewed = planning(repo, candidate, change, custom);
+  const accepted = planning(repo, published, change, custom);
+  need(same(plan.inputs, edge.inputs) && reviewed.digest === plan.digest && accepted.complete &&
+    (candidate === published || directChange(repo, candidate, published, [`openspec/changes/${change}/tasks.md`])) &&
+    [published, mergeCommit, integrated].every(sha => planning(repo, sha, change, custom).digest === plan.digest),
+  "Integrated planning inputs differ from the approved correction");
+  const covered = new Set(changedFiles(repo, identity.plan, published));
+  for (const sha of [mergeCommit, integrated]) {
+    need(!changedFiles(repo, published, sha).some(file => covered.has(file)),
+      "Integration changed reviewed files");
+  }
+}
+
+export function applyRecovery(request, envelope, verifySpend, context = {}) {
+  const { repo, custom } = context;
   const edge = envelope.grant;
+  if (edge?.kind === "integration") verifyIntegration(request, edge, context);
   if (edge?.kind === "source") {
     need(repo, "Missing source correction repository");
     need(directChange(repo, edge.before, edge.candidate, edge.paths) && edge.paths.every(safePlanningPath) &&

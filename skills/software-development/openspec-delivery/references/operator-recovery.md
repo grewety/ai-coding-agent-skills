@@ -30,7 +30,9 @@ predecessor hash through every rotation. Never replace or truncate a ledger.
   scope, severity, path, line, impact and evidence. Set ambiguous and security explicitly.
 - `trust.policy` binds original parent, recovery revision and integration SHAs,
   sourceChange, ancestryVerified, independentAcceptance, originalReplay and
-  mapping digests. Include the spend ledgerIdentity for review reservations.
+  mapping digests. For direct assessments and review reservations, pin ledgerRoot,
+  ledgerIdentity, changeIdentity and hostSha256 from the start, even without
+  a low-touch policy.
   The integrated rule must contain `<!-- openspec-operator-recovery: v1 -->`.
   Retain `integrationEvidence` as a sealed observation of independent acceptance
   with verified, independent and accepted true, change, revision, integration,
@@ -60,6 +62,7 @@ of held. Example payload fields for independent decisions follow.
 | assess | route with qualified, readOnly, family, session, runtime digest, disclosure and route name |
 | cycles | settled assessment digest, actions such as correct and review, additions such as `{"corrections":1,"rounds":1}` |
 | source | before and candidate SHAs, unchanged inputs, sorted paths, rejected evidence reference digest and gateEvidence digest |
+| integration | candidate, inputs, published, mergeCommit, integrated, finishReference, evidence, checkpoint and remote |
 | disposition | assessment digest, actions freeze and dispatch, disposition containing exact finding, owner, remedy, gate and evidence |
 
 The assessment slot permits one qualified read-only inspection after explicit
@@ -82,7 +85,7 @@ accept observations from the subject or rely on a status string alone.
 Use a signed `source` event after each authorized implementation or review
 correction. It consumes one phase correction and one cumulative correction
 when tracked. It grants no additional capacity. Include the current spend
-observation for low-touch parents. Sign the current candidate as `before`,
+observation for the pinned ledger. Sign the current candidate as `before`,
 the single direct child as `candidate`, the exact changed file list and the
 digest of fresh gate evidence for that child. Keep planning inputs unchanged.
 Use the same rejection reference in the corresponding delivery history
@@ -93,6 +96,20 @@ current candidate in both the event and the independent proof. Bind the
 signed gateEvidence and a fresh receipt. Publication requires that candidate
 or its direct native task-only child with unchanged normalized planning files.
 A different source revision requires a new signed correction and fresh proof.
+
+Use the held phase for both dispatch decisions. After cycle expiry, accept
+only completed corrections backed by the exact journal and delivery history.
+A new dispatch still requires live capacity.
+
+After exact closure and protected integration, seal the journal with a signed
+`integration` event. Bind the reviewed candidate and inputs, published SHA,
+merge commit and integrated head. Use the protected finish grant reference
+as finishReference. Pass the verified prepare-closure report, checkpoint and
+remote readback as separate file and sha256 pairs in observation,
+finishCheckpoint and finishRemote. Sign their hashes as evidence, checkpoint
+and remote respectively. Preserve reviewed files through the merge. Only
+archive and spec stamping may use the integrated publication base. Obtain
+separate finish review authority for the archive diff against that base.
 
 ## Resume
 

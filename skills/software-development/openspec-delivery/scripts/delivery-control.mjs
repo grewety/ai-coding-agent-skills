@@ -202,11 +202,13 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
   const groupMinutes = Math.min(limit.minutes, runtimeLimits ? runtimeLimits.groupMs / 60000 : Infinity);
   let totalCorrections = grant.budgets.corrections;
   let groupCorrections = Math.min(limit.corrections, runtimeLimits?.corrections ?? Infinity);
-  if (operatorRecovery?.held.phase === "implementation" && goal && !delegated) {
+  const sourcePhase = operatorRecovery?.held?.phase;
+  if (["implementation", "review"].includes(sourcePhase) && goal && !delegated) {
     try {
       const base = Math.min(totalCorrections, groupCorrections);
-      const effective = correctionAllowance(operatorRecovery, identity.change, "implementation",
-        contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory);
+      const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,
+        contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory,
+        phase === "result" || phase === "boundary");
       if (totalCorrections === base) totalCorrections = effective;
       if (groupCorrections === base) groupCorrections = effective;
     } catch { return state("stop", "RECOVERY_UNVERIFIED"); }

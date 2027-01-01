@@ -378,7 +378,11 @@ remaining minutes, deadline and non-cycle stops before requesting a decision.
    preserve the journal and reconcile under operator custody.
 5. For source corrections, record each signed direct successor with unchanged
    planning inputs and fresh gate evidence. Close deferred IDs on the exact
-   corrected candidate. For planning changes, repair the authorized plan. Revalidate,
+   corrected candidate. Use the held phase for dispatch. Expiry preserves
+   completed corrections and stops new work. After protected integration,
+   record the signed link from the closed candidate to the verified merge
+   and integrated head before archive and separate closure review.
+   For planning changes, repair the authorized plan. Revalidate,
    re-review, refreeze and obtain exact successor approval before reusing local
    work. Check every open ID against the closure gate before each publication
    event. Closure removes only that hold.

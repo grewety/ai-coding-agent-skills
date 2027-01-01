@@ -990,6 +990,11 @@ For implementation and review recovery, use the signed journal's latest
 candidate for execution review. A finish review has its own phase grant.
 It can target that candidate or use it as the verified base of the finish
 diff. It inherits charges without extra execution rounds or reviews.
+After signed integration, use the verified integrated head as the archive
+base and the bound finish reference. Preserve relocated plan bytes and modes.
+For unversioned explicit admission, retain the exact single-run grant and
+pin the host and both ledger identities even without low-touch policy.
+Charge prior explicit reservations and assessments against applicable limits.
 Legacy USD admission retains the original phase grant format. Pin the
 ledger root separately and count settled assessments with automatic
 reservations under the tighter USD and packet limits. Legacy USD has no

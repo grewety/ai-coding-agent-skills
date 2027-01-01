@@ -142,8 +142,9 @@ export function correctionDecision(request) {
       !["write", "validate", "review"].every((p) => grant?.[p] === true)) return stop;
   if (kind === "planning" && frozen && (grant.planningAmendment !== true || grant.successorFreeze !== true)) return stop;
   if (kind !== "planning" && (!text(qualifiedImplementer) || qualifiedImplementer === orchestrator || grant.launch !== true)) return stop;
+  const sourcePhase = request.operatorRecovery?.held?.phase === "review" ? "review" : "implementation";
   const decision = planningCorrection({ ...request, frozen: false,
-    phase: kind === "planning" ? "planning" : "implementation" });
+    phase: kind === "planning" ? "planning" : sourcePhase });
   if (decision.action === "operator-disposition") return stop;
   return { ...decision, writer: kind === "planning" ? orchestrator : qualifiedImplementer,
     action: decision.action === "retain-unfounded" ? decision.action : kind === "planning" ?

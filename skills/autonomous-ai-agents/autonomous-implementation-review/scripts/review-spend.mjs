@@ -6,7 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
-import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, text } from "./review-inputs.mjs";
+import { absolute, digest, equal, fields, git, hash, jsonBytes, relocatedPlan, tree, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, text } from "./review-inputs.mjs";
 import { verifyRetainedExtension, reviewAuthority, reviewPacketCount, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { verifyFailoverEntry, reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused,
   checkReservationCaps, qualificationDigests, reviewSpendScope } from "./review-schemas.mjs";
@@ -232,7 +232,7 @@ async function withActiveMarker(root, excluded, markerPath, duplicate, claim, ru
   }
 }
 
-export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, operatorRecovery, recoveryInputs, finishBase, identityPin, correctionCleared = false, briefLedger, [ownedMarker]: markerHeld = false }) {
+export async function claimReviewRun({ root, excluded, scope, policy, explicitGrant, retryGrant, extension, recovery, operatorRecovery, recoveryInputs, finishBase, finishReference, identityPin, correctionCleared = false, briefLedger, [ownedMarker]: markerHeld = false }) {
   await checkLedgerPin(root, excluded, identityPin);
   const { change, budget, purpose, phase, target, attempt, invocations } = scope;
   const { mode } = policy;
@@ -316,7 +316,7 @@ export async function claimReviewRun({ root, excluded, scope, policy, explicitGr
     need(Boolean(policy.budget) === Boolean(budget), "Reservation accounting differs from authority");
     checkRecoveryLedger(root, change, operatorRecovery);
     const effective = reviewRecovery(operatorRecovery, scope,
-      extensionCaps(policy, extension, retained, identity, reservedAt), recoveryInputs, true, finishBase);
+      extensionCaps(policy, extension, retained, identity, reservedAt), recoveryInputs, true, finishBase, finishReference);
     checkReservationCaps({ scope, policy, effective, records, settlements, recovery, briefLedger, explicitGrant, schemaVersion });
     const record = { schemaVersion, mode, ...scope, reservedAt,
       grantReference: explicitGrant?.reference ?? null, retryReference: retryGrant?.reference ?? null,
@@ -481,6 +481,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   const { operatorRecovery } = admission;
   const recoveryInputs = request.worker.identity.inputs;
   const finishBase = phase === "finish" ? request.snapshot.base : undefined;
+  const finishReference = phase === "finish" ? request.policy?.finishReference : undefined;
   let assessmentCharges;
   checkRecoveryLedger(ledger, scope.change, operatorRecovery);
   if (operatorRecovery) {
@@ -489,7 +490,19 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
       operatorRecovery.trust.policy.ledgerIdentity === rootPin &&
       (mode !== "candidate" || request.worker.identity.candidate === scope.target),
     "Wrong recovery ledger, candidate, parent or competing authority");
-    assessmentCharges = reviewRecovery(operatorRecovery, scope, authority, recoveryInputs, true, finishBase).assessmentCharges;
+    const effective = reviewRecovery(operatorRecovery, scope, authority, recoveryInputs, true, finishBase, finishReference);
+    if (effective.integratedBase) {
+      const { workspace } = request.worker.identity;
+      git(workspace, "merge-base", "--is-ancestor", finishBase, scope.target);
+      const baseTree = tree(workspace, finishBase);
+      const targetTree = tree(workspace, scope.target);
+      const additions = request.snapshot.archiveEvidence ?? request.attachments ?? {};
+      const logical = relocatedPlan({ change: scope.change, targetTree, baseTree, frozenTree: baseTree,
+        predecessor: () => baseTree, additions: (name, entry) =>
+          Object.hasOwn(additions, name) && additions[name] === hash(git(workspace, "cat-file", "blob", entry.oid)) });
+      need(logical !== targetTree, "Closure review requires an archive-only successor");
+    }
+    assessmentCharges = effective.assessmentCharges;
   }
   checkCharterBinding(operatorRecovery, request.snapshot.record, recoveryInputs);
   if (paid) {
@@ -535,7 +548,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     }
   }
   need(withinPacketAllowance(packetPolicy, packetCount), "Review packet cap exceeded");
-  return { root: ledger, excluded, scope, ...(operatorRecovery && { operatorRecovery, recoveryInputs, assessmentCharges, finishBase }), policy: authority, explicitGrant, retryGrant, recovery,
+  return { root: ledger, excluded, scope, ...(operatorRecovery && { operatorRecovery, recoveryInputs, assessmentCharges, finishBase, finishReference }), policy: authority, explicitGrant, retryGrant, recovery,
     ...(paid && { paid, prior: admission.failoverCommitment ?? null }),
     ...((config.secondOpinionReviewer || paid || admission.fallbackQualification) && { pairedReservation: { scopeSha256: scope.scopeSha256,
       qualifications: qualificationDigests(admission), ...(identityPin && { identityPin, budget }) } }),
@@ -623,7 +636,7 @@ export async function writeReviewAdmission({ template, costControl, ...context }
       const retained = await retainedExtensions(directory, names, reservations, spend.scope.change, identity);
       effective = extensionCaps(spend.policy, spend.extension, retained, identity, new Date().toISOString());
     }
-    effective = reviewRecovery(spend.operatorRecovery, spend.scope, effective, spend.recoveryInputs, true, spend.finishBase);
+    effective = reviewRecovery(spend.operatorRecovery, spend.scope, effective, spend.recoveryInputs, true, spend.finishBase, spend.finishReference);
     control = plannedReviewCost({ spend, effective, reservations, settlements, plannedRounds, expect });
   }
   const temporary = path.join(parent, `.admission-${randomUUID()}.tmp`);

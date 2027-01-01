@@ -460,17 +460,18 @@ export function checkReservationCaps({ scope, policy, effective, records, settle
   if (mode === "explicit") {
     verifyGrant(explicitGrant, "contained-review-single-run", scope);
     need(unused(records, explicitGrant.reference), "Single-run authority was already consumed");
-  } else if (!budget) {
+  }
+  if (!budget && (mode !== "explicit" || effective.assessmentCharges)) {
     const automatic = records.filter(({ mode }) => mode === "auto-approved");
     const assessment = effective.assessmentCharges?.usdMicros ?? 0;
     let total = scope.upperUsdMicros + assessment;
     need(Number.isSafeInteger(assessment) && assessment >= 0 && Number.isSafeInteger(total), "Review ledger cost overflow");
-    for (const entry of automatic) {
+    for (const entry of effective.assessmentCharges ? records : automatic) {
       total += settlements.get(entry.attempt)?.settledUsdMicros ?? entry.upperUsdMicros;
       need(Number.isSafeInteger(total), "Review ledger cost overflow");
     }
     const retries = automatic.filter((entry) => entry.recovery).length;
-    need((recovery ? retries < (effective.maxAutoRecoveries ?? 3) : automatic.length - retries < effective.maxReviews) &&
+    need((mode === "explicit" || (recovery ? retries < (effective.maxAutoRecoveries ?? 3) : automatic.length - retries < effective.maxReviews)) &&
       total <= effective.limitMicros,
     "Automatic review count or cost cap exceeded");
   }
