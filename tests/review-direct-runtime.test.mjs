@@ -838,6 +838,65 @@ test("native supervisor captures success, settles timeout, and rejects descendan
     assert.equal(descendant.stdout.toString().trim(), "child-ready");
     return;
   }
+  // EOF on the private pipe starts the detached helper's work at leader exit.
+  const probe = (tail, options = {}, code = 0, flag = "--help") => superviseReview(python, {
+    executable: python, env: f.env, input: "", args: ["-I", "-B", "-c", `
+import os, signal, time
+r, w = os.pipe()
+pr, pw = os.pipe()
+pid = os.fork()
+if pid:
+    print(pid, flush=True)
+    os._exit(${code})
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+os.setsid()
+os.close(w)
+os.close(pr)
+os.read(r, 1)
+time.sleep(0.05)
+${tail}
+`, flag],
+  }, { cwd: f.root, timeoutMs: 3000, metadata: true, postLeaderGraceMs: 250, ...options });
+  for (const [tail, options, code, flag, outcome] of [
+    ["pass", {}, 0, "--version", "exit"],
+    ["pass", {}, 0, "--help", "exit"],
+    ["os.kill(os.getpid(), 13)", {}, 0, "--help", "exit"],
+    ["os.write(pw, b'x')", {}, 0, "--help", "exit"],
+    ["pass", { metadata: false }, 0, "--help", "surviving-descendants"],
+    ["os.kill(os.getpid(), 13)", { metadata: false }, 0, "--help", "surviving-descendants"],
+    ["os.write(pw, b'x')", { metadata: false }, 0, "--help", "surviving-descendants"],
+    ["pass", {}, 1, "--help", "surviving-descendants"],
+    ["time.sleep(10)", {}, 0, "--help", "surviving-descendants"],
+    ["os.kill(os.getpid(), 9)", {}, 0, "--help", "surviving-descendants"],
+    ["time.sleep(10)", { timeoutMs: 180 }, 0, "--help", "timeout"],
+    ["os.write(2, b'x' * 150000)", {}, 0, "--help", "supervisor-failed"],
+  ]) {
+    const result = await probe(tail, options, code, flag);
+    assert.equal(result.outcome, outcome, tail);
+    if (outcome === "supervisor-failed") {
+      assert.equal(result.quiescent, false);
+      continue;
+    }
+    assert.equal(result.code, code);
+    assert.equal(result.quiescent, true);
+    const pid = Number(result.stdout);
+    assert.ok(pid > 1);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  }
+  const controller = new AbortController();
+  const marker = f.file("helper-active");
+  const poll = setInterval(() => {
+    if (fs.existsSync(marker)) controller.abort();
+  }, 5);
+  try {
+    const canceled = await probe(`open(${JSON.stringify(marker)}, "w").close(); time.sleep(10)`,
+      { signal: controller.signal });
+    assert.equal(canceled.outcome, "canceled");
+    assert.equal(canceled.code, 0);
+    assert.equal(canceled.quiescent, true);
+  } finally {
+    clearInterval(poll);
+  }
   const realChild = `const {spawn} = require("node:child_process");
     const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 100)"],
       { detached: ${process.platform === "linux"}, stdio: "ignore" });
@@ -1130,8 +1189,10 @@ test("native metadata settlement failures report bounded telemetry", async (t) =
   const spawn = t.mock.method(childProcess, "spawn", (_executable, _args, options) => {
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
     child.stdin.once("data", (chunk) => queueMicrotask(() => {
-      const { argv } = JSON.parse(chunk.toString());
+      const { argv, postLeaderGraceMs } = JSON.parse(chunk.toString());
       const option = argv.at(-1);
+      const eligible = process.platform === "linux" && Object.hasOwn(stdoutByOption, option);
+      assert.equal(postLeaderGraceMs ?? 0, eligible ? 250 : 0);
       if (Object.hasOwn(stdoutByOption, option)) probeDirectories.push(realpathSync.native(options.cwd));
       const help = option === "--help";
       if (help && process.platform === "win32") {
@@ -1188,6 +1249,22 @@ test("Claude probe checks require parser proof for hidden turns and help for the
     const f = await directFixture(t, behavior, { proofLevel: "receipt-only", authMode: "native-home" });
     const host = JSON.parse(await readFile(f.file("host.json"), "utf8"));
     await writeFile(f.file("host.json"), jsonBytes({ ...host, maxBudgetUsd: 0.01, runTimeoutMs: 3000 }));
+    if (process.platform === "linux" && behavior === "hidden-turns") {
+      const launcher = f.file("bin/claude");
+      const source = await readFile(launcher, "utf8");
+      assert.match(source, /args = sys.argv/);
+      await writeFile(launcher, source.replace("args = sys.argv[1:]", `
+args = sys.argv[1:]
+if args in (['--help'], ['--version']):
+    import time
+    r, w = os.pipe()
+    if not os.fork():
+        os.close(w)
+        os.read(r, 1)
+        time.sleep(0.05)
+        os._exit(0)
+`));
+    }
     const result = (await runFixture(f, "--probe-check", ...f.hostFlags));
     if (behavior !== "hidden-turns") {
       assert.match(result.error, rejection[behavior]);

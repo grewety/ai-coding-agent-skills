@@ -62,7 +62,7 @@ Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, h
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.44.0 from the optional `autonomous-orchestration` 1.34.0 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.44.1 from the optional `autonomous-orchestration` 1.34.1 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 Windows native help probes recheck incomplete Job membership snapshots within
 the existing deadline. Help requires a zero exit and confirmed settlement.
@@ -289,6 +289,8 @@ and delivery acceptance require their own evidence and authority.
 Run `node --test tests/review-direct-receipts.test.mjs tests/review-direct-runtime.test.mjs` on each native platform. The Windows fixture compiles a synthetic native launcher with the .NET Framework v4.0.30319 `csc.exe` and uses native `python.exe`, Node and Git from trusted PATH locations. It checks rapid Python exits and refusal of a sleeping Python child that signals readiness before its leader exits. The macOS fixture exercises native original-child settlement and proves the dispatch guard denies descendants. These runs exercise synthetic clients in disposable profiles. [Claude Code CLI](https://code.claude.com/docs/en/cli-reference), [Codex CLI](https://developers.openai.com/codex/cli/reference), [Pi JSON mode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/json.md).
 
 ## Reviewer implementation safeguards
+
+On Linux and WSL2, native `--help` and `--version` probes allow transient helpers up to 250 ms after exit zero (including `SIGPIPE` from closed leader pipes), within the original timeout. A `surviving-descendants` result still blocks preparation. Check for persistent helpers or a non-`SIGPIPE` signaled descendant. The Claude parser check and full reviews receive no Linux grace. There is no host setting to extend it.
 
 An integrated parent bearing the reviewer marker selects Direct-CLI independent review. Keep fresh sessions, disposable packet inputs, workspace integrity and offline evidence exact. Receipt-only applies to future plans whose verified integrated parent contains the marker. Whole-file reads are the default without a proof marker. Earlier plans keep their original pinned reviewer, verifier and authority.
 

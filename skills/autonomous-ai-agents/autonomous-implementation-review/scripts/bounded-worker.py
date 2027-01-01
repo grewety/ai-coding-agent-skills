@@ -13,6 +13,15 @@ import time
 
 def reap(worker):
     descendant_signaled = False
+    if worker.returncode is None:
+        try:
+            pid, status = os.waitpid(worker.pid, os.WNOHANG)
+            if pid == worker.pid:
+                worker.returncode = os.waitstatus_to_exitcode(status)
+        except ChildProcessError:
+            pass
+    allow_sigpipe = getattr(worker, "_allow_broken_pipe", False)
+    ignore_sigpipe = allow_sigpipe and worker.returncode == 0
     while True:
         try:
             pid, status = os.waitpid(-1, os.WNOHANG)
@@ -22,7 +31,8 @@ def reap(worker):
             return False, descendant_signaled
         if pid == worker.pid:
             worker.returncode = os.waitstatus_to_exitcode(status)
-        elif os.WIFSIGNALED(status):
+            ignore_sigpipe = allow_sigpipe and worker.returncode == 0
+        elif os.WIFSIGNALED(status) and not (ignore_sigpipe and os.WTERMSIG(status) == signal.SIGPIPE):
             descendant_signaled = True
 
 
@@ -78,11 +88,18 @@ def run(spec, on_started=None, on_delivered=None, observe=None):
     deadline = min(now + spec["timeoutMs"] / 1000, spec.get("monotonicDeadline", float("inf")))
     if deadline <= now:
         raise ValueError("worker deadline expired before launch")
-    grace = spec.get("postLeaderGraceMs", 0) / 1000
+    grace_ms = spec.get("postLeaderGraceMs", 0)
+    if type(grace_ms) is not int or not 0 <= grace_ms <= 250:
+        raise ValueError("invalid post-leader grace")
+    grace = grace_ms / 1000
+    allow_broken_pipe = spec.get("allowBrokenPipeGrace", False)
+    if type(allow_broken_pipe) is not bool or (allow_broken_pipe and grace == 0):
+        raise ValueError("invalid broken-pipe grace")
     captures = {"stdout": bytearray(), "stderr": bytearray()}
     with selectors.DefaultSelector() as ready:
         worker = subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=spec["env"],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        worker._allow_broken_pipe = allow_broken_pipe
         with settle_on_error(worker), worker.stdin, worker.stdout, worker.stderr:
             control_failed = False
             if on_started:

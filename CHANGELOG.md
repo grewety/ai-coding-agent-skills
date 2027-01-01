@@ -41,6 +41,8 @@
 
 ### Fixes
 
+- Allow transient WSL2 helpers up to 250 ms to settle after successful reviewer help and version probes in `autonomous-implementation-review` 0.44.1 (`autonomous-orchestration` 1.34.1). Persistent descendants still block preparation (#1305).
+
 - Serialize concurrent first use of `tick.guard` and tolerate temporary Windows fixture locks in `release-train-supervisor` 1.36.1 (`delivery-operations` 1.64.1) (#1270).
 
 - Keep fleet diagnostics quiet for missing optional lanes, notes, budgets and unconfigured buses. Distinguish handovers without grants from invalid runner evidence in `wiki-delivery-sync` / `@grewety/delivery-wiki` 1.42.4 (`delivery-operations` 1.56.4) (#1228).

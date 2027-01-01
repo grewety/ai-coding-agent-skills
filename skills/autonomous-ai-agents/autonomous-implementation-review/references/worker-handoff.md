@@ -243,6 +243,8 @@ completion, review verdict and delivery acceptance are separate gates.
 
 ## Annotated candidate review
 
+During Linux preparation, the subreaper allows `--help` and `--version` helpers up to 250 ms after a successful leader exit (including `SIGPIPE` on closed leader pipes). Keep the original deadline, cancellation and stream limits. Require natural quiescence. Reject and reap persistent or non-`SIGPIPE` signaled descendants as `surviving-descendants`. Exclude the expected-failure parser check and actual reviews. Preserve Windows Job settlement and macOS noFork.
+
 Select `diffProtocol: "annotated-diff-v1"` on a candidate request, independently
 of `reviewProtocol: "incremental-v1"`. Omission preserves legacy packets and
 prompts. The exporter checks the raw Git diff first. Each sealed patch has a
