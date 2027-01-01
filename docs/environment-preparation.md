@@ -124,7 +124,7 @@ which shipped records and quarantined scratch have aged past seven days.
 
 ### Package versions and support files
 
-Only opted-in [skill specialization](../skills/software-development/openspec-delivery/references/delivery-policy.md#skill-specialization) requires the delivery validator to resolve `yaml` 2.x. Keep all 50 delivery files together, including `scripts/policy-context.mjs`.
+Only opted-in [skill specialization](../skills/software-development/openspec-delivery/references/delivery-policy.md#skill-specialization) requires the delivery validator to resolve `yaml` 2.x. Keep all 53 delivery files together, including `scripts/policy-context.mjs`, `references/operator-recovery.md`, `scripts/operator-recovery.mjs` and `scripts/recovery-custody.mjs`.
 
 Keep global policy in a private non-roaming directory per host. Prepare a private external STATE_ROOT and qualify process identity and exit verification before [watchdog enrollment](delivery-operations.md#watchdog-and-pipeline-previews).
 

@@ -369,6 +369,11 @@ function externalCommand(command, input) {
   }
 }
 
+export function decisionOutput({ identity, decision, policy }, status) {
+  return { schemaVersion: 1, identity, ...decision, ...(policy.conditions && { conditions: policy.conditions }),
+    ...(status && { status }) };
+}
+
 export async function deliveryCommand(command, input, options) {
   foreignMode(input);
   const recoveryResult = recoveryBoundary(command, input);
@@ -510,7 +515,7 @@ export async function deliveryCommand(command, input, options) {
         throw error;
       }
       const { identity, decision, implementation } = e;
-      if (command === "decision" && !e.policy.proposeToFreeze) return { schemaVersion: 1, identity, ...decision };
+      if (command === "decision" && !e.policy.proposeToFreeze) return decisionOutput(e);
       const finish = completionReadiness ?? (e.candidateRequest &&
         (command === "finish-readiness" || decision.action === "accept-result") ?
         finishReadiness(e.candidateRequest, decision) : null);
@@ -563,7 +568,7 @@ export async function deliveryCommand(command, input, options) {
       }
       const status = decorateStatus(base, input, e, { checkpoint, shortCard, detail,
         evidence: e.authorityEvidence ?? shortCard?.file ?? input.checkpointFile?.file });
-      return command === "decision" ? { schemaVersion: 1, identity, ...decision, ...(e.policy.conditions && { conditions: e.policy.conditions }), status } : status;
+      return command === "decision" ? decisionOutput(e, status) : status;
     }
     default: throw new Error("Unknown delivery command");
   }

@@ -516,28 +516,4 @@ export function canonicalProtectedPath(file) {
   }
 }
 
-export function verifyFailoverEntry(entry, sequence, pending) {
-  const keys = ["change", "attempt", "requestSha256", "configurationSha256", "runId", "packet",
-    "reservationId", "maxBudgetUsd", "maxRunUsd", "maxChangeUsd"];
-  const reservation = entry.kind === "reservation";
-  fields(entry, [...keys, "kind", "sequence", "previous", "deltaMicros", ...(reservation ? ["freeAttemptsSha256"] : [])],
-    "USD failover entry");
-  const { change, attempt, requestSha256, configurationSha256, runId, packet, reservationId, deltaMicros } = entry;
-  const amount = usdMicros(entry.maxBudgetUsd);
-  const run = usdMicros(entry.maxRunUsd);
-  const limit = usdMicros(entry.maxChangeUsd);
-  need(text(change) && text(attempt) && positive(packet) && digest(requestSha256) && digest(configurationSha256) &&
-    entry.sequence === sequence && runId === jsonHash([change, attempt, requestSha256]) &&
-    reservationId === jsonHash([runId, packet]) && Number.isSafeInteger(deltaMicros) &&
-    amount <= 10000000 && amount <= run && run <= limit && limit <= 25000000, "Invalid USD failover binding");
-  if (reservation) {
-    need(!pending.has(reservationId) && digest(entry.freeAttemptsSha256) && deltaMicros === amount,
-      "Invalid USD failover reservation");
-    pending.set(reservationId, entry);
-  } else {
-    const held = pending.get(reservationId);
-    need(entry.kind === "settlement" && held && keys.every(key => held[key] === entry[key]) &&
-      deltaMicros <= 0 && -deltaMicros <= amount, "Invalid USD failover settlement");
-    pending.set(reservationId, null);
-  }
-}
+export { verifyFailoverEntry } from "./low-touch-policy.mjs";

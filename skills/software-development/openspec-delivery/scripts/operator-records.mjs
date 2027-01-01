@@ -297,10 +297,16 @@ export function recoveryRevision(control, identity, head, request) {
   const { current, reply } = journal(control, identity);
   const state = inspectRecovery(request);
   const repair = state.amendment;
+  // Replay already verifies each before/after edge. Bind the entire suffix
+  // since the approved predecessor, including the preserved implementation.
+  const start = state.amendments.findIndex(entry =>
+    entry.priorPlan === identity.planDigest && same(entry.before, identity.inputs));
   need(!request.offline && !state.pending && repair && identity.conditions?.open?.length &&
     same(current.identity, identity) && head === identity.plan && identity.change === request.held.change &&
     identity.policyRevision === request.trust.policy.parent && identity.planDigest === repair.priorPlan &&
-    same(identity.inputs, repair.before) && reply?.approval?.approved && reply.sha256 === control.replySha256,
+    start >= 0 && state.amendments.slice(start).every(entry =>
+      entry.priorPlan === identity.planDigest && entry.implementation === repair.implementation) &&
+    same(repair.inputs, state.inputs) && reply?.approval?.approved && reply.sha256 === control.replySha256,
   "Missing exact conditional predecessor or validated amendment");
   readShortAuthority(control, identity, head, "history", false);
   return { plan: head, inputs: identity.inputs, restrictions: current.restrictions,

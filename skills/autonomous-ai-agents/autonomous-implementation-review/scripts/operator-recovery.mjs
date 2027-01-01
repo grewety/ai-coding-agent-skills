@@ -136,6 +136,7 @@ function initial(held, policy) {
   "Independent integration, original replay or held proof missing");
   return { head: null, assessments: 0, reports: [], pending: null, assessment: null, ids: [], grants: [],
     usage: structuredClone(held.usage), held: structuredClone(held.held), obligations: [],
+    deferred: [], amendments: [], closureReceipts: [],
     sessions: [...held.priorSessions], inputs: held.inputs, updated: 0 };
 }
 
@@ -250,6 +251,7 @@ function transition(state, held, policy, key, event) {
   if (envelope.kind === "repair") {
     state.repairHead = state.head;
     state.amendment = envelope;
+    state.amendments.push(envelope);
   }
 }
 
@@ -388,13 +390,15 @@ function authorize(state, current, grant, time, snapshot) {
     requireEvidence(grant.kind === "disposition" && !grant.additions &&
       grant.actions.every(action => ["freeze", "dispatch"].includes(action)), "Unknown recovery authority");
     const { finding, owner, remedy, gate, evidence } = grant.disposition;
-    requireEvidence(!state.obligations.some(item => item.finding.id === finding.id) &&
+    requireEvidence(!state.deferred.some(item => item.finding.id === finding.id) &&
       current.findings.some(item => same(item, finding)) && finding.severity === "Low" &&
       finding.scope === "in-scope" && finding.security === false && finding.ambiguous === false &&
       [finding.path, finding.impact, finding.evidence, owner, remedy, gate, evidence].every(text) &&
       count(finding.line) && finding.line > 0 && unique(report.safe) && report.safe.includes(finding.id) &&
       current.proof.verdict === "Verdict: Findings", "Unsafe or ungrounded Low disposition");
-    state.obligations.push({ ...grant.disposition, grant: grant.id });
+    const obligation = { ...grant.disposition, grant: grant.id };
+    state.deferred.push(obligation);
+    state.obligations.push(obligation);
   }
   state.grants.push({ ...grant, assessor: assessor.id });
 }
@@ -412,6 +416,8 @@ function repair(state, current, entry) {
   state.usage.corrections++;
   if (current.limits.cumulative !== undefined) state.usage.cumulative++;
   state.inputs = entry.inputs;
+  // Closure applies only to the reviewed revision, including partial closure.
+  state.obligations = [...state.deferred];
   state.repair = state.obligations.length ? entry.id : null;
   state.closure = null;
   state.assessment = null;
@@ -423,12 +429,15 @@ function closeFinding(state, current, entry) {
     entry.independent === true && text(entry.session) && !state.sessions.includes(entry.session) &&
     entry.gate === item.gate && digest(entry.gateEvidence) && entry.proof.complete === true &&
     entry.proof.selected === current.proof.selected && digest(entry.proof.receipt) &&
-    entry.proof.receipt !== current.proof.receipt && entry.proof.verdict === "Verdict: No findings",
+    entry.proof.receipt !== current.proof.receipt &&
+    !state.closureReceipts.some(prior => prior.receipt === entry.proof.receipt && !same(prior.inputs, entry.inputs)) &&
+    entry.proof.verdict === "Verdict: No findings",
   "Missing independent exact closure proof");
   state.sessions.push(entry.session);
+  state.closureReceipts.push({ receipt: entry.proof.receipt, inputs: entry.inputs });
   state.obligations = state.obligations.filter(other => other !== item);
   if (!state.obligations.length) {
-    state.closure = entry.proof;
+    state.closure = { ...entry.proof, inputs: entry.inputs };
     state.repair = null;
   }
 }
@@ -441,7 +450,8 @@ export function recoveryGate(request, action, inputs, binding = {}) {
   requireEvidence(!request.offline && !state.pending, "Historical or pending evidence cannot authorize work");
   requireEvidence(same(state.inputs, inputs), "Recovery inputs changed");
   const open = state.obligations.map(item => item.finding.id);
-  if (action === "publish") requireEvidence(!open.length && !state.repair, "Unresolved recovery publication hold");
+  if (action === "publish") requireEvidence(!open.length && !state.repair &&
+    (!state.deferred.length || same(state.closure?.inputs, inputs)), "Unresolved recovery publication hold");
   const conditions = recoveryDigest({ inputs, obligations: state.obligations, closure: state.closure ?? null,
     policy: request.trust.policy, history: held.history });
   if (action === "freeze" || action === "dispatch") {

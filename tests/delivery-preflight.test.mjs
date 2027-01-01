@@ -1047,3 +1047,64 @@ test('recovery CLI prints the same read-only projection in text and JSON', t => 
   assert.match(result.report, /4 \+ 2 = 6/);
   assert.deepEqual(readdirSync(root), ['query.json']);
 });
+
+test('conditional decisions show open IDs with and without a short approval card', async () => {
+  const { decisionOutput } = await import('../skills/software-development/openspec-delivery/scripts/delivery-cli.mjs');
+  const conditions = { open: ['F4'], digest: 'c'.repeat(64), clean: false };
+  const evaluated = { identity: { change: 'fixture' }, decision: { action: 'dispatch' }, policy: { conditions } };
+  for (const status of [undefined, { conditions }]) {
+    const result = decisionOutput(evaluated, status);
+    assert.deepEqual(result.conditions, conditions);
+    assert.equal(result.status, status);
+  }
+  assert.equal(Object.hasOwn(decisionOutput({ ...evaluated, policy: {} }), 'conditions'), false);
+});
+
+test('each publication command derives the committed planning bytes even with a claimed acceptance', async t => {
+  const { publicationInputs } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'publish-recovery-')));
+  t.after(() => rmSync(repo, { recursive: true, force: true, maxRetries: 6 }));
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  configureFixtureGit(repo);
+  const change = 'sample';
+  const prefix = 'openspec/changes/' + change + '/';
+  mkdirSync(path.join(repo, prefix, 'specs/sample'), { recursive: true });
+  const put = (file, content) => writeFileSync(path.join(repo, prefix, file), content);
+  writeFileSync(path.join(repo, 'openspec/config.yaml'), 'schema: spec-driven\n');
+  put('.openspec.yaml', 'schema: spec-driven\n');
+  put('tasks.md', '- [ ] 1.1 Test\n');
+  put('specs/sample/spec.md', '# Sample\n');
+  const save = () => {
+    git('add', 'openspec');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture');
+    return git('rev-parse', 'HEAD');
+  };
+  put('proposal.md', 'original');
+  const original = save();
+  put('proposal.md', 'corrected');
+  const plan = save();
+  put('tasks.md', '- [x] 1.1 Test\n');
+  const head = save();
+  const request = { repo, change, plan, head, base: head, candidate: head };
+  const actual = publicationInputs('finish', request, false);
+  assert.equal(actual[prefix + 'proposal.md'], sha256('corrected'));
+  for (const command of ['archive-change', 'stamp-promoted-specs', 'push-triggers', 'finish-readiness',
+    'finish-preflight', 'finish', 'continue', 'reserve-finish-trigger', 'contribute', 'renew-contribution', 'sync-skills']) {
+    assert.deepEqual(publicationInputs(command, request, false), actual);
+    const stale = { repo, change, base: original, candidate: original, head: original, plan: original };
+    assert.notDeepEqual(publicationInputs(command, stale, false), actual);
+    assert.throws(() => publicationInputs(command, { ...stale, reviewAcceptance: { inputs: actual } }, false));
+    assert.throws(() => publicationInputs(command, { repo, change, reviewAcceptance: { inputs: actual } }, false));
+  }
+  const checkpoint = path.join(repo, 'checkpoint.json');
+  const bytes = JSON.stringify({ identity: { change, repo, plan, candidate: head } });
+  writeFileSync(checkpoint, bytes);
+  const finishCheckpoint = { file: checkpoint, sha256: sha256(bytes) };
+  assert.deepEqual(publicationInputs('continue', { repo, change, head, finishCheckpoint }, false), actual);
+  assert.throws(() => publicationInputs('finish', { ...request, plan: head, finishCheckpoint }, false));
+  put('proposal.md', 'changed again');
+  const drift = save();
+  assert.throws(() => publicationInputs('archive-change', { ...request, base: drift }, false));
+  assert.throws(() => publicationInputs('finish', { ...request, head: drift }, false));
+});

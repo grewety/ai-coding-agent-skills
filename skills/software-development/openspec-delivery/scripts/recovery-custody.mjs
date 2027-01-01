@@ -2,16 +2,16 @@
 // integration from a worktree file, or admit the change that installs the rule.
 import { lstatSync } from "node:fs";
 import path from "node:path";
-import { ancestor, integratedPolicyContext } from "./change-guard.mjs";
+import { ancestor, commit, integratedPolicyContext, planning } from "./change-guard.mjs";
 import { repositoryRecords } from "./records-maintenance.mjs";
 import { applyRecovery, need, same, sealedObservation } from "./operator-records.mjs";
 import { recoverySpend } from "./policy-context.mjs";
 import { inspectRecovery, recoveryCard, recoveryGate, reconcileRecoverySpend } from "./operator-recovery.mjs";
 
-const publication = new Set(["finish-readiness", "finish-preflight", "finish", "reserve-finish-trigger",
+const publication = new Set(["finish-readiness", "finish-preflight", "finish", "continue", "reserve-finish-trigger",
   "archive-change", "push-triggers", "stamp-promoted-specs", "contribute", "renew-contribution", "sync-skills"]);
 const local = new Set(["proposal", "decision", "status", "approval-card", "record-approval-card",
-  "approval-reply", "brief-continue", "policy", "preflight", "continue", "init", "checkpoint-relay", "freeze"]);
+  "approval-reply", "brief-continue", "policy", "preflight", "init", "checkpoint-relay", "freeze"]);
 
 function location(input, change) {
   const { records } = repositoryRecords({ ...input, change });
@@ -40,12 +40,48 @@ function verifyRule(input, request, ledger) {
   if (original.lowTouch) {
     need(policy.ledgerRoot && policy.changeIdentity && policy.ledgerIdentity && policy.hostSha256,
       "Missing historical review ledger and host pins");
-    return locked => recoverySpend(policy, request.held, original.lowTouch,
-      [input.repo, ledger, input.workspace].filter(Boolean), locked);
+    return { custom: true, spend: locked => recoverySpend(policy, request.held, original.lowTouch,
+      [input.repo, ledger, input.workspace].filter(Boolean), locked, request.trust.key.sha256) };
   }
+  return { custom: false };
+}
+
+// The revision selected by the operation is authoritative. A submitted
+// acceptance is an additional assertion, never a substitute for reading Git.
+export function publicationInputs(command, input, custom) {
+  const { repo, change } = input;
+  let plan = input.plan;
+  if (input.finishCheckpoint && ["continue", "finish", "sync-skills", "reserve-finish-trigger"].includes(command)) {
+    const { identity } = sealedObservation(input.finishCheckpoint);
+    need(identity?.repo === repo && identity.change === change && identity.candidate === input.head &&
+      identity.plan && (!plan || plan === identity.plan), "Recovery finish checkpoint differs from publication");
+    plan = identity.plan;
+  }
+  const revision = ["archive-change", "stamp-promoted-specs"].includes(command) ? input.base :
+    command === "push-triggers" ? input.candidate : input.head;
+  need(!input.openspecStore && typeof revision === "string", "Missing native recovery publication revision");
+  const head = commit(repo, revision);
+  const actual = planning(repo, head, change, custom);
+  let inputs = actual.inputs;
+  if (plan && plan !== head) {
+    const frozen = commit(repo, plan);
+    ancestor(repo, frozen, head);
+    const approved = planning(repo, frozen, change, custom);
+    // The planning digest normalizes only native checkbox progress.
+    need(actual.digest === approved.digest, "Publication planning bytes differ from the frozen plan");
+    inputs = approved.inputs;
+  }
+  if (input.reviewAcceptance) need(same(input.reviewAcceptance.inputs, inputs),
+    "Publication acceptance differs from committed planning inputs");
+  return inputs;
 }
 
 export function recoveryBoundary(command, input) {
+  if (command === "finish-readiness" && input.directEdit) {
+    const nested = input.directEdit;
+    need(!input.change || input.change === nested.change, "Conflicting direct-edit change");
+    input = { ...input, ...nested, operatorRecovery: input.operatorRecovery ?? nested.operatorRecovery };
+  }
   const request = input.operatorRecovery;
   if (command === "recovery" && !request) return recoveryCard(input.held, input.additions);
   if (!publication.has(command) && !local.has(command) && !["recovery", "record-recovery"].includes(command)) return;
@@ -65,7 +101,7 @@ export function recoveryBoundary(command, input) {
     "Recovery history required for this change");
     return;
   }
-  const spend = verifyRule(input, request, ledger);
+  const { spend, custom } = verifyRule(input, request, ledger);
   if (command === "record-recovery") {
     if (["settle", "repair", "close"].includes(input.event?.kind)) {
       need(input.observation && same(sealedObservation(input.observation), input.event),
@@ -96,7 +132,8 @@ export function recoveryBoundary(command, input) {
     }
   }
   if (publication.has(command)) {
-    recoveryGate(request, "publish", input.reviewAcceptance?.inputs ?? state.inputs);
+    const inputs = publicationInputs(command, input, custom);
+    recoveryGate(request, "publish", inputs);
     need(!input.reviewAcceptance?.conditions && !input.approval?.conditions && !input.grant?.conditions, "Conditional plan cannot publish");
   }
   if (state.obligations.length) {

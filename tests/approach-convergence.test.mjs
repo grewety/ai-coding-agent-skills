@@ -277,6 +277,14 @@ test('Wave 64 independent decisions survive restart and retain F4 until verified
   assert.deepEqual(recoveryGate(request, 'dispatch', amended,
     { approval: successor.digest, grant: successor.digest }).open, []);
   assert.equal(recoveryGate(request, 'publish', amended).authorized, false);
+  const later = { ...amended, ['openspec/changes/' + change + '/proposal.md']: digest('second revision') };
+  commit({ ...repair, id: 'repair2', before: amended, inputs: later, previous: request.previous });
+  assert.throws(() => recoveryGate(request, 'publish', later), /publication/);
+  assert.deepEqual(inspectRecovery(request).obligations.map(item => item.finding.id), ['F4']);
+  const next = { ...close, inputs: later, session: 'fresh-7', previous: request.previous };
+  assert.throws(() => commit(next), /closure/);
+  commit({ ...next, proof: { ...next.proof, receipt: digest('later independent review') } });
+  assert.equal(recoveryGate(request, 'publish', later).authorized, false);
 });
 
 test('one-cycle recovery rejects replay, forged, revoked, missing and stale authority', async t => {
@@ -448,7 +456,7 @@ test('exhausted or uncertain settlement never releases a second assessment', asy
   assert.equal(api.inspectRecovery(f.request).held.runTokens, 2500);
 });
 
-test('conditional work stops at expiry without releasing its publication hold', async t => {
+test('conditional work stops at revocation without releasing its publication hold', async t => {
   const f = await assessed(t);
   f.commit(f.disposition());
   f.request.trust.revocations = f.revoke(2, ['defer']);
@@ -500,6 +508,23 @@ test('delivery CLI replays integrated recovery across linked worktrees and block
   trust.ledger = path.join(base.recordsRoot, 'changes', change, 'recovery', change);
   mkdirSync(trust.ledger, { recursive: true, mode: 0o700 });
   held.custody = reviewLedgerIdentity(trust.ledger, lstatSync(trust.ledger, { bigint: true }));
+  const { planning } = await import('../skills/software-development/openspec-delivery/scripts/change-guard.mjs');
+  const { recoveryBoundary } = await import('../skills/software-development/openspec-delivery/scripts/recovery-custody.mjs');
+  const folder = path.join(primary, 'openspec', 'changes', change);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(primary, 'openspec/config.yaml'), 'schema: spec-driven\n');
+  writeFileSync(path.join(folder, '.openspec.yaml'), 'schema: spec-driven\n');
+  writeFileSync(path.join(folder, 'tasks.md'), '- [ ] 1.1 Test\n');
+  const revision = text => {
+    writeFileSync(path.join(folder, 'proposal.md'), text);
+    git('add', 'openspec');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'plan');
+    return git('rev-parse', 'HEAD');
+  };
+  const predecessor = revision(f.finding.evidence);
+  const successor = revision('Name the exact version source');
+  held.inputs = planning(repo, predecessor, change).inputs;
+  const repaired = planning(repo, successor, change).inputs;
   const input = { ...base, operatorRecovery: f.request };
   const event = f.decision('assess', 'only', { route: f.route });
   const result = await deliveryCommand('record-recovery', { ...input, event });
@@ -512,6 +537,28 @@ test('delivery CLI replays integrated recovery across linked worktrees and block
   const observation = f.pin('assessment', settle);
   const settled = await deliveryCommand('record-recovery', { ...input, event: settle, observation });
   assert.equal(settled.assessment, f.digest(f.assessment));
+  f.request.previous = settled.head;
+  const record = async event => {
+    const observation = f.pin('event-' + f.request.previous, event);
+    f.request.previous = (await deliveryCommand('record-recovery', { ...input, event, observation })).head;
+  };
+  await record(f.decision('cycles', 'bonus', { assessment: settled.assessment, actions: ['correct', 'review'],
+    additions: { corrections: 1, rounds: 1, reviews: 1 } }));
+  await record(f.decision('disposition', 'defer', { assessment: settled.assessment, actions: ['freeze', 'dispatch'],
+    disposition: { finding: f.finding, owner: 'driver', remedy: 'name source', gate: 'version', evidence: 'contract' } }));
+  await record({ kind: 'repair', previous: f.request.previous, id: 'repair', before: held.inputs, inputs: repaired,
+    strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
+    priorPlan: f.digest('original'), implementation: f.digest('draft') });
+  assert.throws(() => recoveryBoundary('archive-change', { ...input, base: successor }), /publication/);
+  await record({ kind: 'close', previous: f.request.previous, id: 'F4', inputs: repaired, verified: true,
+    proof: { complete: true, selected: 'receipt-only', receipt: f.digest('new review'), verdict: 'Verdict: No findings' },
+    independent: true, session: 'fresh-6', gate: 'version', gateEvidence: f.digest('pass') });
+  for (const command of ['archive-change', 'stamp-promoted-specs']) {
+    assert.throws(() => recoveryBoundary(command, { ...input, base: predecessor }), /inputs/);
+    assert.throws(() => recoveryBoundary(command, { ...input, base: predecessor,
+      reviewAcceptance: { inputs: repaired } }), /acceptance/);
+    assert.equal(recoveryBoundary(command, { ...input, base: successor }), undefined);
+  }
 });
 
 test('the private review ledger retains the assessment hold across omitted or competing admissions', async t => {
@@ -576,7 +623,7 @@ test('conditional approval survives as predecessor evidence only and successor r
   const { cardDisplay, readShortAuthority, recordCard, recordReply, recoveryRevision } =
     await import('../skills/software-development/openspec-delivery/scripts/operator-records.mjs');
   const f = await assessed(t);
-  f.commit(f.cycle('one', { corrections: 1, rounds: 1, reviews: 1 }));
+  f.commit(f.cycle('one', { corrections: 2, rounds: 1, reviews: 1 }));
   f.commit(f.disposition());
   const conditions = f.recoveryGate(f.request, 'freeze', inputs);
   const records = path.join(f.root, 'decisions');
@@ -604,6 +651,12 @@ test('conditional approval survives as predecessor evidence only and successor r
   f.commit({ kind: 'repair', previous: f.request.previous, id: 'repair', before: inputs, inputs: amended,
     strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit'),
     priorPlan: identity.planDigest, implementation: f.digest('preserved') });
+  const intermediate = { ...amended };
+  amended['openspec/changes/' + change + '/proposal.md'] = 'f'.repeat(64);
+  const secondRepair = { kind: 'repair', previous: f.request.previous, id: 'repair2', before: intermediate,
+    inputs: amended, strictExitCode: 0, metadataExitCode: 0, verified: true, amendment: f.digest('permit2'),
+    priorPlan: identity.planDigest, implementation: f.digest('preserved') };
+  f.commit(secondRepair);
   const original = { ...control, replySha256: first.sha256 };
   const revision = recoveryRevision(original, identity, plan, f.request);
   assert.equal(revision.plan, plan);
@@ -699,4 +752,21 @@ test('review reconciliation accepts only ordinary ledger fields and checked inte
   assert.equal(result.usage.changeTokens, 8100);
   assert.equal(result.held.changeTokens, 0);
   assert.equal(state.usage.packets, 5);
+});
+
+test('signed expiry removes local eligibility while revocation and deadline stay current', async t => {
+  const f = await assessed(t);
+  const until = f.now + 60000;
+  f.commit(f.decision('cycles', 'bonus', { expires: until, assessment: f.inspectRecovery(f.request).assessment,
+    actions: ['correct'], additions: { corrections: 1 } }));
+  const { grant } = f.disposition();
+  f.commit(f.decision('disposition', 'defer', { ...grant, expires: until }));
+  const conditions = f.recoveryGate(f.request, 'freeze', inputs);
+  assert.equal(f.inspectRecovery(f.request).limits.corrections, 4);
+  t.mock.method(Date, 'now', () => until);
+  assert.equal(f.inspectRecovery(f.request).limits.corrections, 3);
+  assert.throws(() => f.recoveryGate(f.request, 'freeze', inputs), /disposition/);
+  assert.throws(() => f.recoveryGate(f.request, 'dispatch', inputs,
+    { approval: conditions.digest, grant: conditions.digest }), /disposition/);
+  assert.throws(() => f.recoveryGate(f.request, 'publish', inputs), /publication/);
 });

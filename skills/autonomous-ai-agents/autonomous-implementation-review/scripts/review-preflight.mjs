@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, maxPackets, need, parseStrictJson, separate, sha, text } from "./review-inputs.mjs";
 import { readClosed, writeClosed } from "./worker-handoff.mjs";
 import path from "node:path";
-import { createPublicKey, randomUUID, verify } from "node:crypto";
+import { randomUUID } from "node:crypto";
 export { createReviewValidation } from "./orchestration-core.mjs";
 import { chargedTokens, reviewAuthority, reviewPacketCount, reviewPacketLimit, usdMicros } from "./low-touch-policy.mjs";
 import { checkReviewFamilies, collectFallbackSession } from "./review-direct-adapters.mjs";
@@ -282,43 +282,8 @@ const signedBase = (base, grant) => {
   const { maxPackets, ...historical } = base;
   return Object.hasOwn(grant.baseCaps, "maxPackets") ? base : historical;
 };
-const planFields = ["change", "plan", "planDigest", "policyRevision", "approvalReference", "executionReference"];
-
-export function verifyExtension(envelope, publicKey) {
-  fields(envelope, ["grant", "signature"], "signed review extension");
-  const { grant, signature } = envelope;
-  fields(grant, ["schemaVersion", "kind", "reference", ...planFields, "ledgerIdentity", "baseCaps", "caps",
-    "validFrom", "expiresAt"], "review extension grant");
-  const { schemaVersion, kind, reference, change, plan, planDigest, policyRevision,
-    approvalReference, executionReference, ledgerIdentity, baseCaps, caps, validFrom, expiresAt } = grant;
-  need([1, 2].includes(schemaVersion) && kind === "review-budget-extension" &&
-    typeof reference === "string" && /^[!-~]{1,256}$/.test(reference) &&
-    text(change) && sha(plan) && digest(planDigest) && sha(policyRevision) &&
-    text(approvalReference) && text(executionReference) && digest(ledgerIdentity),
-  "Invalid review extension identity");
-  need(timestamp(validFrom) < timestamp(expiresAt), "Invalid review extension validity window");
-  const capFields = ["maxReviews", ...(schemaVersion === 1 ? ["maxTotalUsd"] :
-    Object.hasOwn(baseCaps ?? {}, "maxChangeTokens") ? ["maxChangeTokens"] : []),
-    ...(Object.hasOwn(baseCaps ?? {}, "maxPackets") ? ["maxPackets"] : [])];
-  fields(baseCaps, capFields, "review extension base caps");
-  fields(caps, [], "review extension caps", capFields);
-  need(Object.keys(caps).length > 0, "Invalid review extension caps");
-  for (const field of capFields) {
-    const valid = field === "maxTotalUsd" ? usdMicros : positive;
-    need(valid(baseCaps[field]), "Invalid review extension base cap");
-    if (Object.hasOwn(caps, field)) need(valid(caps[field]) && caps[field] > baseCaps[field],
-      "Review extension must raise the signed lower cap");
-  }
-  need(typeof publicKey === "string" && /^[A-Za-z0-9+/]{59}=$/.test(publicKey), "Invalid operator verification key");
-  const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
-  need(key.asymmetricKeyType === "ed25519" && key.export({ type: "spki", format: "der" }).toString("base64") === publicKey,
-    "Expected canonical Ed25519 operator verification key");
-  const validSignature = "Invalid review extension signature";
-  need(typeof signature === "string" && /^[A-Za-z0-9+/]{86}==$/.test(signature), validSignature);
-  const bytes = Buffer.from(signature, "base64");
-  need(bytes.toString("base64") === signature && verify(null, jsonBytes(grant), key, bytes), validSignature);
-  return grant;
-}
+import { planFields, timestamp } from "./low-touch-policy.mjs";
+export { timestamp, verifyExtension } from "./low-touch-policy.mjs";
 
 export function extensionCaps(policy, extension, retained, identity, reservedAt) {
   const { budget, mode, maxAutoRecoveries } = policy;
@@ -368,12 +333,6 @@ export function extensionCaps(policy, extension, retained, identity, reservedAt)
   return reviewAuthority(extension.integrated, { phase: "execution", caps: { ...caps,
     maxAutoRecoveries: maxAutoRecoveries ?? 3 } });
 }
-
-export const timestamp = (value) => {
-  const milliseconds = typeof value === "string" ? Date.parse(value) : NaN;
-  need(Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value, "Invalid review extension timestamp");
-  return milliseconds;
-};
 
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 

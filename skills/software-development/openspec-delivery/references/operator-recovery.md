@@ -113,3 +113,11 @@ obtain separate successor freeze authority and a new reply. For dispatch
 supply an alignment observation (file and sha256) with verified true, change,
 new plan, inputs, preserved implementation digest and status isolated or
 reconciled. Never resume from the old approval.
+
+Each further repair reopens every deferred finding. Keep the same priorPlan
+and preserved implementation digest across repairs. Close all findings on
+the latest inputs. At publication, compare committed planning files at the
+operation's base, candidate or head with the frozen plan. Only native task
+checkbox progress may differ. Retain the signed packet extension with its
+reservation and keep the original token limit. Count settled assessments
+and paid failover commitments together against the change USD limit.

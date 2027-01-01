@@ -301,6 +301,8 @@ test("well-known build publishes every skill and all advertised files", async ()
       "SKILL.md",
     ].sort((left, right) => left.localeCompare(right)));
     assert.ok(integration.files.length <= limits.packageFileMax, "delivery package exceeds its file budget");
+    const preparation = await readFile(path.join(root, "docs/environment-preparation.md"), "utf8");
+    assert.ok(preparation.includes("Keep all " + integration.files.length + " delivery files together"));
     // Independent of dynamic package discovery: both representation files are required.
     for (const file of roleFiles) {
       assert.deepEqual(await readFile(path.join(endpoint, "openspec-delivery", file)),

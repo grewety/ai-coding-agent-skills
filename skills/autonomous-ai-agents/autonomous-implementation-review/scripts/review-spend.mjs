@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rmdir, readdir, link, unlink } from "node:fs/promises";
 import { absolute, digest, equal, fields, hash, jsonBytes, need, parseStrictJson, protectedParent, readJson, separate, maxPackets, text } from "./review-inputs.mjs";
-import { reviewAuthority, reviewPacketCount, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
+import { verifyRetainedExtension, reviewAuthority, reviewPacketCount, usdMicros, chargedTokens, reviewLedgerIdentity, reviewLedgerAnchor, briefLedgerBinding } from "./low-touch-policy.mjs";
 import { verifyFailoverEntry, reservationFields, sameScope, validReservation, verifyGrant, withinPacketAllowance, samePhase, tokenCharge, unused,
   checkReservationCaps, qualificationDigests, reviewSpendScope } from "./review-schemas.mjs";
 export { reviewSpendScope };
@@ -117,16 +117,8 @@ async function retainedExtensions(directory, names, records, change, identity) {
   for (const name of names.filter(extensionFile)) {
     const bytes = await readClosed(path.join(directory, name), 65536, true);
     const entry = parseStrictJson(bytes);
-    fields(entry, ["envelope", "publicKey", "keySha256", "acceptedAt", "attempt"], "retained review extension");
-    const grant = verifyExtension(entry.envelope, entry.publicKey);
-    const acceptedAt = timestamp(entry.acceptedAt);
-    need(bytes.equals(jsonBytes(entry)) && name === extensionName(grant.reference) &&
-      grant.change === change && grant.ledgerIdentity === identity &&
-      entry.keySha256 === jsonHash({ publicKey: entry.publicKey }) &&
-      acceptedAt >= timestamp(grant.validFrom) && acceptedAt < timestamp(grant.expiresAt) &&
-      records.some((record) => record.attempt === entry.attempt && record.reservedAt === entry.acceptedAt &&
-        record.mode === "auto-approved" && record.phase === "execution"),
-    "Invalid retained review extension or missing reservation");
+    need(bytes.equals(jsonBytes(entry)), "Noncanonical retained review extension");
+    verifyRetainedExtension(entry, name, change, identity, records.find(record => record.attempt === entry.attempt));
     retained.push(entry);
   }
   return retained;
@@ -485,6 +477,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
   const scope = reviewSpendScope(request, expect, prepared, config, admission, budget, identityPin);
   const { operatorRecovery } = admission;
   const recoveryInputs = request.worker.identity.inputs;
+  let assessmentCharges;
   checkRecoveryLedger(ledger, scope.change, operatorRecovery);
   if (operatorRecovery) {
     need(!standalone && !extensionFiles && !recovery && budget &&
@@ -492,7 +485,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
       operatorRecovery.trust.policy.ledgerIdentity === identityPin &&
       (operatorRecovery.held.phase !== "review" || operatorRecovery.held.candidate === scope.target),
     "Wrong recovery ledger, candidate, parent or competing authority");
-    reviewRecovery(operatorRecovery, scope, authority, recoveryInputs, true);
+    assessmentCharges = reviewRecovery(operatorRecovery, scope, authority, recoveryInputs, true).assessmentCharges;
   }
   checkCharterBinding(operatorRecovery, request.snapshot.record, recoveryInputs);
   if (paid) {
@@ -500,7 +493,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     const commitments = await retainedCommitments(ledger, scope.change, excluded);
     const prior = commitments.at(-1) ?? null;
     need(equal(prior, admission.failoverCommitment ?? null), "Stale USD failover admission");
-    await failoverLedger({ root: ledger, scope, excluded, identityPin }, paid, prior, false, commitments);
+    await failoverLedger({ root: ledger, scope, excluded, identityPin, assessmentCharges, operatorRecovery }, paid, prior, false, commitments);
   }
   const isExecution = checkReviewGrants({ expect, authority, standalone, grant, identityPin, scope, request, mode, phase,
     executionReference, explicitGrant, retryGrant, extensionFiles });
@@ -538,7 +531,7 @@ async function verifyReviewSpend(admission, { file, policy, request, expect, pre
     }
   }
   need(withinPacketAllowance(packetPolicy, packetCount), "Review packet cap exceeded");
-  return { root: ledger, excluded, scope, ...(operatorRecovery && { operatorRecovery, recoveryInputs }), policy: authority, explicitGrant, retryGrant, recovery,
+  return { root: ledger, excluded, scope, ...(operatorRecovery && { operatorRecovery, recoveryInputs, assessmentCharges }), policy: authority, explicitGrant, retryGrant, recovery,
     ...(paid && { paid, prior: admission.failoverCommitment ?? null }),
     ...((config.secondOpinionReviewer || paid || admission.fallbackQualification) && { pairedReservation: { scopeSha256: scope.scopeSha256,
       qualifications: qualificationDigests(admission), ...(identityPin && { identityPin, budget }) } }),
@@ -666,6 +659,10 @@ export async function failoverLedger(spend, caps, prior, active = true, commitme
   const { change, attempt, requestSha256, configurationSha256 } = scope;
   const { maxBudgetUsd, maxRunUsd, maxChangeUsd } = caps;
   const amount = usdMicros(maxBudgetUsd);
+  const assessmentUsd = !spend.operatorRecovery && spend.assessmentCharges === undefined ? 0 : spend.assessmentCharges?.usdMicros;
+  need(Number.isSafeInteger(assessmentUsd) && assessmentUsd >= 0, "Invalid assessment USD charge");
+  const held = spend.operatorRecovery?.held;
+  const changeLimit = Math.min(usdMicros(maxChangeUsd), held?.limits.usdMicros ?? Infinity);
   const runId = jsonHash([change, attempt, requestSha256]);
   const binding = { change, attempt, requestSha256, configurationSha256, runId, maxBudgetUsd, maxRunUsd, maxChangeUsd };
   const id = jsonHash(change);
@@ -746,8 +743,11 @@ export async function failoverLedger(spend, caps, prior, active = true, commitme
         delta = actual - amount;
       } else {
         need(!packets.has(packet), "Duplicate USD reservation");
+        // The failover ledger is cumulative. Never add its original balance twice.
+        const ordinary = Math.max(head?.committedSpendMicros ?? 0,
+          (held?.usage.usdMicros ?? 0) + (held?.held.usdMicros ?? 0));
         if (runMicros + amount > usdMicros(maxRunUsd) ||
-            (head?.committedSpendMicros ?? 0) + amount > usdMicros(maxChangeUsd)) {
+            ordinary + assessmentUsd + amount > changeLimit) {
           throw Object.assign(new Error("USD failover budget exhausted"), { code: "USD_CAP" });
         }
       }
