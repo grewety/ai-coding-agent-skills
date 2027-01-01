@@ -652,3 +652,51 @@ test('overstated review resource limits cannot turn into a recovery assessment',
   assert.throws(() => applyRecovery(f.request, f.decision('assess', 'one', { route: f.route,
     spend: { ...stale, usage: { packets: { settled: 20, held: 0 } } } })));
 });
+
+test('assessment settlement rejects foreign and malformed amounts without releasing the hold', async t => {
+  const f = recoveryFixture(t);
+  const { inspectRecovery } = await import(recoveryModule);
+  const pending = applyRecovery(f.request, f.decision('assess', 'one', { route: f.route }));
+  f.request.previous = pending.head;
+  const settle = actual => applyRecovery(f.request, { kind: 'settle', verified: true, reservation: 'one',
+    previous: pending.head, assessment: f.assessment, actual });
+  const amounts = f.request.held.projection;
+  for (const extra of ['__proto__', 'constructor', 'prototype', 'reviews', 'unknown']) {
+    assert.throws(() => settle({ ...amounts, [extra]: 0 }));
+  }
+  for (const value of [-1, 0.1, null, '1', Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => settle({ ...amounts, packets: value }));
+  }
+  assert.equal(inspectRecovery(f.request).pending, 'one');
+  const settled = settle(amounts);
+  assert.equal(settled.usage.invocationTokens, 0);
+  assert.equal(settled.held.runTokens, 500);
+  assert.equal(settled.usage.packets, 5);
+});
+
+test('review reconciliation accepts only ordinary ledger fields and checked integer deltas', async () => {
+  const { reconcileRecoverySpend, recoveryCard } = await import(recoveryModule);
+  const reconcile = (usage, state = recoveryTerms) => reconcileRecoverySpend(recoveryTerms, state,
+    { fingerprint: 'a'.repeat(64), usage });
+  for (const key of ['corrections', 'minutes', 'invocationTokens', 'constructor', '__proto__', 'prototype', 'other']) {
+    assert.throws(() => reconcile({ [key]: { settled: 100, held: 0 } }));
+  }
+  for (const extra of [{ other: 1 }, { held: -1 }, { settled: '4' }, { held: null }, { settled: 4.5 },
+    { held: Number.MAX_SAFE_INTEGER }]) {
+    assert.throws(() => reconcile({ packets: { settled: 4, held: 0, ...extra } }));
+  }
+  const state = structuredClone(recoveryTerms);
+  state.usage.packets = '5';
+  assert.throws(() => reconcile({ packets: { settled: 4, held: 0 } }, state));
+  for (const field of ['held', 'limits', 'usage', 'projection']) {
+    assert.throws(() => recoveryCard({ ...recoveryTerms, [field]: { ...recoveryTerms[field], unexpected: 0 } }));
+  }
+  state.usage.packets = 5;
+  state.held.packets = 2;
+  const result = reconcile({ packets: { settled: 5, held: 1 }, changeTokens: { settled: 8100, held: 0 } }, state);
+  assert.equal(result.usage.packets, 6);
+  assert.equal(result.held.packets, 3);
+  assert.equal(result.usage.changeTokens, 8100);
+  assert.equal(result.held.changeTokens, 0);
+  assert.equal(state.usage.packets, 5);
+});

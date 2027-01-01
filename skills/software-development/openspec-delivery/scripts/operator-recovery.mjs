@@ -13,6 +13,20 @@ const text = s => typeof s === "string" && s.trim().length > 0;
 const phases = ["planning", "implementation", "review"];
 const cycles = ["corrections", "rounds", "reviews", "cumulative"];
 const resources = ["minutes", "packets", "invocationTokens", "runTokens", "changeTokens", "usdMicros"];
+const balances = [...cycles, ...resources];
+const ledgerFields = ["reviews", "rounds", "packets", "runTokens", "changeTokens", "usdMicros"];
+
+function accountingFields(record, allowed, valid = count) {
+  requireEvidence(record && Object.getPrototypeOf(record) === Object.prototype &&
+    Reflect.ownKeys(record).every(key => allowed.includes(key) &&
+      valid(Object.getOwnPropertyDescriptor(record, key).value)), "Invalid recovery accounting field");
+}
+
+function difference(total, original) {
+  requireEvidence(count(total) && count(original) && total >= original, "Invalid recovery balance delta");
+  return total - original;
+}
+
 const sum = (a, b) => {
   requireEvidence(count(a) && count(b) && count(a + b), "Unknown or overflowing recovery balance");
   return a + b;
@@ -22,13 +36,15 @@ export function recoveryCard(held, additions = {}, now = Date.now()) {
   const { phase, change, stop, limits, usage, blockers, projection, deadline } = held;
   requireEvidence(phases.includes(phase) && text(change) && text(stop) && count(deadline) && count(now) &&
     Array.isArray(blockers) && blockers.every(text), "Incomplete recovery diagnosis");
+  for (const record of [limits, usage, held.held, projection]) accountingFields(record, balances);
+  accountingFields(additions, cycles);
   for (const [key, value] of Object.entries(additions)) {
     requireEvidence(cycles.includes(key) && count(limits[key]) && count(value) && value > 0, "Invalid phase increment");
   }
-  const counters = {};
+  const counters = new Map();
   const binding = [], stillBinding = [], other = [...blockers];
   if (now >= deadline || projection.minutes > (deadline - now) / 60000) other.push("deadline");
-  for (const key of [...cycles, ...resources]) {
+  for (const key of balances) {
     if (key === "cumulative" && limits[key] === undefined) continue;
     const limit = limits[key], used = usage[key], reserved = Object.hasOwn(held.held, key) ? held.held[key] : 0;
     const consumed = sum(used, reserved);
@@ -36,8 +52,8 @@ export function recoveryCard(held, additions = {}, now = Date.now()) {
     const proposed = sum(limit, additional);
     const required = cycles.includes(key) ? 1 : projection[key];
     const projected = sum(consumed, required);
-    counters[key] = { limit, used, held: reserved, remaining: Math.max(0, limit - consumed),
-      required, additional, proposed };
+    counters.set(key, { limit, used, held: reserved, remaining: Math.max(0, limit - consumed),
+      required, additional, proposed });
     if (projected > limit) binding.push(key);
     if (projected > proposed) {
       stillBinding.push(key);
@@ -48,10 +64,10 @@ export function recoveryCard(held, additions = {}, now = Date.now()) {
   const next = other.length ? "resolve blockers" : stillBinding.length ? "request missing allowances" :
     "verify assessment and operator decision";
   const report = [change + " / " + phase + " / " + stop, "Deadline " + deadline,
-    ...Object.entries(counters).map(([key, c]) =>
+    ...[...counters].map(([key, c]) =>
       `${key} used ${c.used}, held ${c.held}, remaining ${c.remaining}, need ${c.required}, ${c.limit} + ${c.additional} = ${c.proposed}`),
     "Binding " + binding.join(", "), "Other blockers " + other.join(", "), next].join("\n");
-  return { schemaVersion: 1, authorized: false, change, phase, stop, deadline, counters, binding,
+  return { schemaVersion: 1, authorized: false, change, phase, stop, deadline, counters: Object.fromEntries(counters), binding,
     stillBinding, blockers: other, next, report };
 }
 
@@ -124,25 +140,34 @@ function initial(held, policy) {
 }
 
 function effective(held, state, time, snapshot) {
-  const limits = { ...held.limits };
+  const limits = new Map(Object.entries(held.limits));
   const active = state.grants.filter(g => g.expires > time && time < held.deadline && !snapshot.revoked.includes(g.id) &&
     !snapshot.revoked.includes(g.assessor));
   for (const grant of active) {
-    for (const [name, n] of Object.entries(grant.additions ?? {})) limits[name] = sum(limits[name], n);
+    if (!grant.additions) continue;
+    accountingFields(grant.additions, cycles);
+    for (const name of cycles) {
+      if (Object.hasOwn(grant.additions, name)) limits.set(name, sum(limits.get(name), grant.additions[name]));
+    }
   }
-  return { ...held, inputs: state.inputs, limits, usage: state.usage, held: state.held, active };
+  return { ...held, inputs: state.inputs, limits: Object.fromEntries(limits), usage: state.usage, held: state.held, active };
 }
 
 function settle(state, held, entry) {
   requireEvidence(entry.verified === true && state.pending && entry.reservation === state.pending,
     "Missing exact assessment reservation");
   const { assessment, actual } = entry;
-  for (const name of resources) {
+  accountingFields(actual, resources);
+  const remaining = Object.fromEntries(resources.map(name => {
     const reserved = held.projection[name];
-    requireEvidence(count(actual[name]) && actual[name] <= reserved, "Unverified assessment settlement");
-    state.held[name] -= reserved;
-    if (name !== "invocationTokens") state.usage[name] = sum(state.usage[name], actual[name]);
-  }
+    requireEvidence(Object.hasOwn(actual, name) && actual[name] <= reserved, "Unverified assessment settlement");
+    return [name, difference(state.held[name], reserved)];
+  }));
+  // Invocation capacity is reserved per call and released in full at settlement.
+  const charges = Object.fromEntries(resources.filter(name => name !== "invocationTokens")
+    .map(name => [name, sum(state.usage[name], actual[name])]));
+  state.held = { ...state.held, ...remaining };
+  state.usage = { ...state.usage, ...charges };
   requireEvidence(assessment && digest(assessment.evidence) && !state.reports.includes(assessment.evidence) &&
     actual.changeTokens >= actual.runTokens, "Missing or reused assessment evidence");
   state.reports.push(assessment.evidence);
@@ -154,17 +179,25 @@ function settle(state, held, entry) {
 // Assessment charges are separate from the ordinary reservation ledger.
 // Replace only its original component and preserve every additional charge.
 export function reconcileRecoverySpend(held, state, spend) {
-  const usage = { ...state.usage };
-  const reserved = { ...state.held };
   requireEvidence(digest(spend.fingerprint), "Missing ledger fingerprint");
-  for (const [key, actual] of Object.entries(spend.usage)) {
-    const original = sum(held.usage[key], held.held[key] ?? 0);
-    requireEvidence(sum(actual.settled, actual.held) >= original || actual.settled >= held.usage[key] &&
+  accountingFields(spend, ["fingerprint", "usage"], value => value !== undefined);
+  accountingFields(spend.usage, ledgerFields, value => value !== undefined);
+  for (const record of [held.usage, held.held, state.usage, state.held]) accountingFields(record, balances);
+  const usage = new Map(Object.entries(state.usage));
+  const reserved = new Map(Object.entries(state.held));
+  for (const key of ledgerFields) {
+    if (!Object.hasOwn(spend.usage, key)) continue;
+    const actual = spend.usage[key];
+    accountingFields(actual, ["settled", "held"]);
+    const originalUsage = held.usage[key];
+    const originalHold = held.held[key] ?? 0;
+    const original = sum(originalUsage, originalHold);
+    requireEvidence(sum(actual.settled, actual.held) >= original || actual.settled >= originalUsage &&
       !["reviews", "rounds", "packets"].includes(key), "Review balances rolled back");
-    usage[key] = sum(actual.settled, state.usage[key] - held.usage[key]);
-    reserved[key] = sum(actual.held, (state.held[key] ?? 0) - (held.held[key] ?? 0));
+    usage.set(key, sum(actual.settled, difference(usage.get(key), originalUsage)));
+    reserved.set(key, sum(actual.held, difference(reserved.get(key) ?? 0, originalHold)));
   }
-  return { ...state, usage, held: reserved };
+  return { ...state, usage: Object.fromEntries(usage), held: Object.fromEntries(reserved) };
 }
 
 function transition(state, held, policy, key, event) {
@@ -203,7 +236,9 @@ function transition(state, held, policy, key, event) {
       state.assessments++;
       state.assessment = null;
       state.assessor = grant;
-      for (const name of resources) state.held[name] = sum(state.held[name] ?? 0, held.projection[name]);
+      const reservation = Object.fromEntries(resources.map(name =>
+        [name, sum(state.held[name] ?? 0, held.projection[name])]));
+      state.held = { ...state.held, ...reservation };
     } else {
       authorize(state, current, grant, time, snapshot);
     }
