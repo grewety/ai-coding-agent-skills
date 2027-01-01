@@ -38,12 +38,19 @@ function verifyRule(input, request, ledger) {
   need(rules.length === 1 && rules[0] === marker,
     "Recovery policy is not independently integrated");
   const grant = input.event?.grant;
-  const direct = grant?.route?.route === "direct-cli" || grant?.actions?.includes("review");
+  if (grant?.kind === "advance" || request.held.phase !== "planning") {
+    need(original.goalFirstOptIn && (input.mode === undefined || input.mode === "goal-first"),
+      "Source recovery requires integrated Goal-First policy");
+  }
+  const direct = grant?.kind === "advance" || grant?.route?.route === "direct-cli" || grant?.actions?.includes("review");
   if (original.lowTouch || direct || policy.ledgerRoot) {
     need(policy.ledgerRoot && policy.changeIdentity && policy.ledgerIdentity && policy.hostSha256,
       "Missing historical review ledger and host pins");
-    return { custom: Boolean(original.lowTouch), spend: locked => recoverySpend(policy, request.held, original.lowTouch ?? {},
-      [input.repo, ledger, input.workspace].filter(Boolean), locked, request.trust.key.sha256) };
+    return { custom: Boolean(original.lowTouch), spend: locked => {
+      const { phase, candidate } = inspectRecovery(request);
+      return recoverySpend(policy, { ...request.held, phase, candidate }, original.lowTouch ?? {},
+        [input.repo, ledger, input.workspace].filter(Boolean), locked, request.trust.key.sha256);
+    } };
   }
   return { custom: false };
 }

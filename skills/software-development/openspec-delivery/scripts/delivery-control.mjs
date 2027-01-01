@@ -1,5 +1,5 @@
 // Local delivery admission over verified observations. No worker, Git or task mutation.
-import { correctionAllowance, recoveryGate } from "./operator-recovery.mjs";
+import { correctionAllowance, inspectRecovery, recoveryGate } from "./operator-recovery.mjs";
 import { sha256, stableJson, verifyGateRun } from "./evidence-retention.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel } from "./low-touch-policy.mjs";
 import { intentAdrAdopted, planningLayout, safePlanningPath, validatePlanningInputs } from "./planning-inventory.mjs";
@@ -202,15 +202,18 @@ export function deliveryDecision({ phase, policy, identity, contract, approval, 
   const groupMinutes = Math.min(limit.minutes, runtimeLimits ? runtimeLimits.groupMs / 60000 : Infinity);
   let totalCorrections = grant.budgets.corrections;
   let groupCorrections = Math.min(limit.corrections, runtimeLimits?.corrections ?? Infinity);
-  const sourcePhase = operatorRecovery?.held?.phase;
-  if (["implementation", "review"].includes(sourcePhase) && goal && !delegated) {
+  if (operatorRecovery && !delegated) {
     try {
-      const base = Math.min(totalCorrections, groupCorrections);
-      const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,
-        contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory,
-        phase === "result" || phase === "boundary");
-      if (totalCorrections === base) totalCorrections = effective;
-      if (groupCorrections === base) groupCorrections = effective;
+      const sourcePhase = inspectRecovery(operatorRecovery).phase;
+      if (sourcePhase === "finish" || sourcePhase !== "planning" && !goal) return state("stop", "RECOVERY_UNVERIFIED");
+      if (sourcePhase !== "planning") {
+        const base = Math.min(totalCorrections, groupCorrections);
+        const effective = correctionAllowance(operatorRecovery, identity.change, sourcePhase,
+          contract.inputs, base, observed.correctionsUsed, candidate?.head, observed.correctionHistory,
+          phase === "result");
+        if (totalCorrections === base) totalCorrections = effective;
+        if (groupCorrections === base) groupCorrections = effective;
+      }
     } catch { return state("stop", "RECOVERY_UNVERIFIED"); }
   }
   if (observed.minutesUsed >= totalMinutes || observed.groupMinutesUsed >= groupMinutes ||

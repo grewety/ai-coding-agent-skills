@@ -378,8 +378,11 @@ remaining minutes, deadline and non-cycle stops before requesting a decision.
    preserve the journal and reconcile under operator custody.
 5. For source corrections, record each signed direct successor with unchanged
    planning inputs and fresh gate evidence. Close deferred IDs on the exact
-   corrected candidate. Use the held phase for dispatch. Expiry preserves
-   completed corrections and stops new work. After protected integration,
+   corrected candidate. Reject Task-Guided source recovery before assessment.
+   For Goal-First, use signed phase advances in one journal and fresh grants
+   for additional reviews. Preserve the shared count through finish. Expiry
+   permits exact result verification and evidence-only closure or integration.
+   It stops new dispatches and boundary continuation. After protected integration,
    record the signed link from the closed candidate to the verified merge
    and integrated head before archive and separate closure review.
    For planning changes, repair the authorized plan. Revalidate,

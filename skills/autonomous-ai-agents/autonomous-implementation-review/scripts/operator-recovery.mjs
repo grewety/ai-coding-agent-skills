@@ -10,7 +10,7 @@ function requireEvidence(ok, message) {
 
 const count = n => Number.isSafeInteger(n) && n >= 0;
 const text = s => typeof s === "string" && s.trim().length > 0;
-const phases = ["planning", "implementation", "review"];
+const phases = ["planning", "implementation", "review", "finish"];
 const cycles = ["corrections", "rounds", "reviews", "cumulative"];
 const resources = ["minutes", "packets", "invocationTokens", "runTokens", "changeTokens", "usdMicros"];
 const balances = [...cycles, ...resources];
@@ -125,6 +125,8 @@ function revocations(envelope, key, time, previous) {
 
 function initial(held, policy) {
   recoveryCard(held, {}, 0);
+  requireEvidence(held.phase === "planning" || held.phase !== "finish" && held.mode === "goal-first",
+    "Source recovery requires verified Goal-First mode");
   requireEvidence(revision(policy.revision) && revision(policy.parent) && revision(policy.integration) &&
     text(policy.sourceChange) && policy.sourceChange !== held.change && policy.ancestryVerified === true &&
     digest(policy.independentAcceptance) && digest(policy.originalReplay) && digest(policy.mapping) &&
@@ -135,7 +137,8 @@ function initial(held, policy) {
     ["receipt-only", "whole-file-read", "legacy"].includes(held.proof.selected) &&
     Array.isArray(held.findings) && unique(held.findings.map(item => item.id)),
   "Independent integration, original replay or held proof missing");
-  return { head: null, assessments: 0, reports: [], pending: null, assessment: null, ids: [], grants: [],
+  return { phase: held.phase, transitions: [], sourceStart: held.usage.corrections,
+    head: null, assessments: 0, reports: [], pending: null, assessment: null, ids: [], grants: [],
     usage: structuredClone(held.usage), held: structuredClone(held.held), obligations: [],
     deferred: [], amendments: [], closureReceipts: [], sources: [],
     ...(held.phase !== "planning" && { candidate: held.candidate }),
@@ -144,7 +147,10 @@ function initial(held, policy) {
 
 function effective(held, state, time, snapshot) {
   const limits = new Map(Object.entries(held.limits));
-  const active = state.grants.filter(g => g.expires > time && time < held.deadline && !snapshot.revoked.includes(g.id) &&
+  // Carry only the consumed part of an earlier shared extension.
+  if (state.reviewFloor !== undefined) limits.set("reviews", Math.max(held.limits.reviews, state.reviewFloor));
+  const active = state.grants.filter(g => (g.kind !== "cycles" || g.phase === state.phase) &&
+    g.expires > time && time < held.deadline && !snapshot.revoked.includes(g.id) &&
     !snapshot.revoked.includes(g.assessor));
   for (const grant of active) {
     if (!grant.additions) continue;
@@ -153,7 +159,7 @@ function effective(held, state, time, snapshot) {
       if (Object.hasOwn(grant.additions, name)) limits.set(name, sum(limits.get(name), grant.additions[name]));
     }
   }
-  return { ...held, inputs: state.inputs, limits: Object.fromEntries(limits), usage: state.usage, held: state.held, active };
+  return { ...held, phase: state.phase, reviewFloor: state.reviewFloor, inputs: state.inputs, limits: Object.fromEntries(limits), usage: state.usage, held: state.held, active };
 }
 
 function settle(state, held, entry) {
@@ -192,15 +198,46 @@ export function reconcileRecoverySpend(held, state, spend) {
     if (!Object.hasOwn(spend.usage, key)) continue;
     const actual = spend.usage[key];
     accountingFields(actual, ["settled", "held"]);
-    const originalUsage = held.usage[key];
-    const originalHold = held.held[key] ?? 0;
+    const newRounds = key === "rounds" && state.phase && state.phase !== held.phase;
+    const originalUsage = newRounds ? 0 : held.usage[key];
+    const originalHold = newRounds ? 0 : held.held[key] ?? 0;
     const original = sum(originalUsage, originalHold);
-    requireEvidence(sum(actual.settled, actual.held) >= original || actual.settled >= originalUsage &&
+    const minimum = key === "reviews" ? Math.max(original, state.reviewFloor ?? 0) : original;
+    requireEvidence(sum(actual.settled, actual.held) >= minimum || actual.settled >= originalUsage &&
       !["reviews", "rounds", "packets"].includes(key), "Review balances rolled back");
     usage.set(key, sum(actual.settled, difference(usage.get(key), originalUsage)));
     reserved.set(key, sum(actual.held, difference(reserved.get(key) ?? 0, originalHold)));
   }
   return { ...state, usage: Object.fromEntries(usage), held: Object.fromEntries(reserved) };
+}
+
+function advancePhase(state, balances, grant) {
+  const { phase, nextPhase, candidate, inputs, correctionsUsed, spend } = grant;
+  const forward = phase === "planning" ? ["implementation", "review"] :
+    phase === "implementation" ? ["review", "finish"] : phase === "review" ? ["finish"] : [];
+  requireEvidence(state.head && forward.includes(nextPhase) && !grant.actions && !grant.additions && !grant.disposition &&
+    grant.mode === "goal-first" && revision(candidate) && same(inputs, state.inputs) &&
+    spend?.usage.reviews && spend.usage.rounds && count(correctionsUsed) &&
+    (phase === "planning" ? !state.repair && correctionsUsed <= balances.limits.corrections :
+      candidate === state.candidate && correctionsUsed === state.usage.corrections) &&
+    (nextPhase !== "finish" || !state.obligations.length && !state.repair),
+  "Invalid recovery phase successor");
+  const consumed = sum(balances.usage.reviews, balances.held.reviews ?? 0);
+  requireEvidence(consumed >= (state.reviewFloor ?? 0), "Shared review usage rolled back");
+  state.transitions.push({ grant, usage: { ...balances.usage }, held: { ...balances.held } });
+  state.reviewFloor = consumed;
+  state.phase = nextPhase;
+  state.assessment = null;
+  if (phase === "planning") {
+    state.planningClosure = state.closure;
+    state.candidate = candidate;
+    state.sourceStart = correctionsUsed;
+    state.usage.corrections = correctionsUsed;
+  }
+  // The next phase has its own round ledger. The signed predecessor keeps
+  // the outgoing count, while the ordinary ledger supplies current rounds.
+  state.usage.rounds = 0;
+  state.held.rounds = 0;
 }
 
 function transition(state, held, policy, key, event) {
@@ -209,10 +246,14 @@ function transition(state, held, policy, key, event) {
     "Stale recovery history");
   const snapshot = revocations(event.revocations, key, time, state.snapshot);
   const current = effective(held, state, time, snapshot);
-  requireEvidence(!state.integration, "Recovery is sealed at integration");
+  requireEvidence(!(envelope.kind && envelope.grant), "Ambiguous recovery event");
+  const kind = envelope.kind ?? envelope.grant?.kind;
+  requireEvidence(!state.integration || kind === "advance" && envelope.grant.nextPhase === "finish" ||
+    state.phase === "finish" && ["settle", "assess", "cycles"].includes(kind),
+  "Recovery is sealed at integration");
   if (["repair", "close"].includes(envelope.kind)) {
-    requireEvidence(envelope.previous === state.head && !state.pending && time < held.deadline,
-      "Stale remediation history");
+    requireEvidence(envelope.previous === state.head && !state.pending &&
+      (envelope.kind === "close" || time < held.deadline), "Stale remediation history");
     if (envelope.kind === "repair") repair(state, current, envelope);
     else closeFinding(state, current, envelope);
   } else if (envelope.kind === "settle") {
@@ -222,17 +263,22 @@ function transition(state, held, policy, key, event) {
     const grant = authenticate(envelope, key, time);
     requireEvidence(grant.schemaVersion === 1 && text(grant.id) && !state.ids.includes(grant.id) &&
       !snapshot.revoked.includes(grant.id) && grant.previous === state.head &&
-      grant.phase === held.phase && grant.change === held.change && grant.policy === recoveryDigest(policy) &&
-      grant.snapshot === recoveryDigest(held) && !state.pending && time < held.deadline,
+      grant.phase === state.phase && grant.change === held.change && grant.policy === recoveryDigest(policy) &&
+      grant.snapshot === recoveryDigest(held) && !state.pending &&
+      (grant.kind === "integration" || time < held.deadline),
     "Revoked, competing, replayed or stale recovery authority");
     if (grant.spend) state.spend = grant.spend;
     const balances = grant.spend ? reconcileRecoverySpend(held, current, grant.spend) : current;
-    const card = recoveryCard(balances, {}, time);
-    requireEvidence(!card.blockers.length, "Unresolved non-cycle blockers");
-    if (grant.kind === "integration") {
+    if (grant.kind !== "integration") {
+      requireEvidence(!recoveryCard(balances, {}, time).blockers.length, "Unresolved non-cycle blockers");
+    } else requireEvidence(!held.blockers.length, "Unresolved non-cycle blockers");
+    if (grant.kind === "advance") {
+      advancePhase(state, balances, grant);
+    } else if (grant.kind === "integration") {
       requireEvidence(!grant.additions && !grant.actions && !grant.disposition &&
         revision(state.candidate) && grant.candidate === state.candidate && same(grant.inputs, state.inputs) &&
-        !state.obligations.length && !state.repair && (!state.deferred.length || state.closure?.candidate === state.candidate) &&
+        !state.obligations.length && !state.repair && (!state.deferred.length ||
+          state.closure?.candidate === state.candidate || !state.sources.length && same(state.planningClosure?.inputs, state.inputs)) &&
         [grant.published, grant.mergeCommit, grant.integrated].every(revision) &&
         [grant.evidence, grant.checkpoint, grant.remote].every(digest) && text(grant.finishReference),
       "Missing exact source closure or integrated finish evidence");
@@ -253,7 +299,7 @@ function transition(state, held, policy, key, event) {
       state.held = { ...state.held, ...reservation };
     } else if (grant.kind === "source") {
       requireEvidence(!grant.additions && !grant.disposition && !grant.actions &&
-        held.phase !== "planning" && grant.before === state.candidate &&
+        ["implementation", "review"].includes(state.phase) && grant.before === state.candidate &&
         revision(grant.candidate) && grant.candidate !== grant.before && same(grant.inputs, state.inputs) &&
         unique(grant.paths) && grant.paths.length && grant.paths.every(file =>
           !Object.hasOwn(state.inputs, file) && !file.startsWith("openspec/changes/")) &&
@@ -371,6 +417,7 @@ export function appendRecovery(request, envelope, createRecord, verifySpend) {
     try { return inspectJournal(request, envelope, createRecord); }
     finally { rmdirSync(lock); }
   };
+  if (envelope.grant?.kind === "advance") requireEvidence(root && verifySpend, "Missing phase ledger verification");
   if (!root) return claim();
   const binding = ledgerBinding(root, change, request);
   const spendLock = path.join(root, change, "lock");
@@ -404,13 +451,15 @@ function authorize(state, current, grant, time, snapshot) {
     item.disposition.finding.id === grant.disposition?.finding?.id)), "Require fresh assessment and decision");
   if (grant.kind === "cycles") {
     requireEvidence(!grant.disposition && Object.keys(grant.additions).length > 0 &&
+      (current.phase !== "implementation" || !grant.additions.rounds && !grant.additions.reviews) &&
+      (current.phase !== "finish" || grant.actions.every(action => action === "review")) &&
       grant.actions.every(action => ["correct", "review"].includes(action)) &&
       (!(grant.additions.corrections || grant.additions.cumulative) || grant.actions.includes("correct")) &&
       (!(grant.additions.rounds || grant.additions.reviews) || grant.actions.includes("review")),
     "Invalid cycle authority");
     recoveryCard(current, grant.additions, time);
   } else {
-    requireEvidence(grant.kind === "disposition" && !grant.additions &&
+    requireEvidence(current.phase !== "finish" && grant.kind === "disposition" && !grant.additions &&
       grant.actions.every(action => ["freeze", "dispatch"].includes(action)), "Unknown recovery authority");
     const { finding, owner, remedy, gate, evidence } = grant.disposition;
     requireEvidence(!state.deferred.some(item => item.finding.id === finding.id) &&
@@ -517,15 +566,15 @@ export function conditionalReview(request, review) {
 }
 
 function allowance(request, change, phase, inputs, action, completed = false) {
-  requireEvidence(!request.offline && change === request.held.change && phase === request.held.phase,
-    "Recovery phase or change mismatch");
   const state = inspectRecovery(request);
+  requireEvidence(!request.offline && change === request.held.change && phase === state.phase,
+    "Recovery phase or change mismatch");
   requireEvidence(!state.pending && same(inputs, state.inputs), "Missing current phase allowance");
   const live = !state.integration && state.active.some(item => item.kind === "cycles" && item.actions.includes(action)) &&
     !recoveryCard({ ...request.held, ...state }).blockers.length;
-  // Journal replay checked authority at each charge. A historical result
-  // can consume no more than those charges, even if its gates fail.
-  if (completed && phase !== "planning" && state.sources.length && (!live || state.limits.corrections < state.usage.corrections)) {
+  // Result verification needs no new capacity. Cap the correction path
+  // at usage so even a failed result cannot dispatch without live authority.
+  if (completed && phase !== "planning" && (!live || state.limits.corrections < state.usage.corrections)) {
     return { ...state, limits: { ...state.limits, corrections: state.usage.corrections } };
   }
   requireEvidence(live, "Missing current phase allowance");
@@ -535,10 +584,10 @@ function allowance(request, change, phase, inputs, action, completed = false) {
 export function correctionAllowance(request, change, phase, inputs, base, used, head, history, completed = false) {
   if (!request) return base;
   const state = allowance(request, change, phase, inputs, "correct", completed);
-  requireEvidence(request.held.limits.corrections === base && used >= request.held.usage.corrections &&
+  requireEvidence(request.held.limits.corrections === base && used >= state.sourceStart &&
     (phase === "planning" ? used >= state.usage.corrections && used < state.limits.corrections :
       used === state.usage.corrections && head === state.candidate && state.sources.every((edge, index) => {
-        const entry = history?.[request.held.usage.corrections + index];
+        const entry = history?.[state.sourceStart + index];
         return entry?.rejectedSha === edge.before && entry.successorSha === edge.candidate &&
           entry.reference === edge.reference && entry.group === "goal";
       })), "Correction history or original ceiling differs");
@@ -551,12 +600,13 @@ export function correctionAllowance(request, change, phase, inputs, base, used, 
 
 export function reviewRecovery(request, scope, effective, inputs, anchored = false, finishBase, finishReference) {
   if (!request) return effective;
-  const phase = scope.phase === "planning" ? "planning" : scope.phase === "execution" ? "review" : null;
+  const phase = scope.phase === "planning" ? "planning" : scope.phase === "execution" ? "review" : scope.phase === "finish" ? "finish" : null;
   const held = request.held;
-  const samePhase = phase === held.phase;
   const state = inspectRecovery(request);
+  const samePhase = phase === state.phase;
   requireEvidence(!request.offline && !state.pending && scope.change === held.change &&
     same(inputs, state.inputs) && (samePhase || anchored), "Review phase, inputs or history differ");
+  if (state.phase === "finish") requireEvidence(samePhase, "Finish recovery cannot reopen execution");
   if (state.integration) {
     requireEvidence(scope.phase === "finish" && finishBase === state.integration.integrated &&
       finishReference === state.integration.finishReference && revision(scope.target) && scope.target !== finishBase,

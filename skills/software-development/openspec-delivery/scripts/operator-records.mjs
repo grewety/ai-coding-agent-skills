@@ -132,6 +132,10 @@ function verifyIntegration(request, edge, { repo, custom, observation, finishChe
 export function applyRecovery(request, envelope, verifySpend, context = {}) {
   const { repo, custom } = context;
   const edge = envelope.grant;
+  if (edge?.kind === "advance") {
+    need(repo && same(planning(repo, edge.candidate, request.held.change, custom).inputs, edge.inputs),
+      "Phase successor differs from committed planning inputs");
+  }
   if (edge?.kind === "integration") verifyIntegration(request, edge, context);
   if (edge?.kind === "source") {
     need(repo, "Missing source correction repository");

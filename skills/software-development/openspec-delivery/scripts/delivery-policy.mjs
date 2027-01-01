@@ -169,9 +169,10 @@ export function resolveDeliveryPolicy({ phase, context, selection, contractPaths
   const manual = operatorRecovery?.held.phase === "planning";
   if (manual && phase !== "draft") {
     const state = inspectRecovery(operatorRecovery);
+    const planningClosure = state.phase === "planning" ? state.closure : state.planningClosure;
     requireThat(!operatorRecovery.offline && !state.pending && same(state.inputs, context.inputs) &&
       (!state.obligations.length || reviewAcceptance?.action === "conditional-local") &&
-      (!state.closure || state.closure.receipt === reviewAcceptance?.reviewProof?.statusSha256),
+      (!planningClosure || planningClosure.receipt === reviewAcceptance?.reviewProof?.statusSha256),
     "Successor or conditional proof differs from retained history");
   }
   let conditions;

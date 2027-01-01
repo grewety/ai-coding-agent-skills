@@ -26,7 +26,9 @@ predecessor hash through every rotation. Never replace or truncate a ledger.
 
 - `operatorRecovery.held` adds exact inputs, history and rules digests, authorFamily,
   priorSessions, findings and proof (complete, selected, receipt digest and
-  verdict). Bind the exact candidate SHA for implementation and review. Cite grounded IDs,
+  verdict). For implementation and review, bind the exact candidate SHA and
+  the verified delivery mode as `mode: "goal-first"`. Task-Guided source
+  recovery stops before assessment. Keep the existing task-group limits. Cite grounded IDs,
   scope, severity, path, line, impact and evidence. Set ambiguous and security explicitly.
 - `trust.policy` binds original parent, recovery revision and integration SHAs,
   sourceChange, ancestryVerified, independentAcceptance, originalReplay and
@@ -61,6 +63,7 @@ of held. Example payload fields for independent decisions follow.
 | --- | --- |
 | assess | route with qualified, readOnly, family, session, runtime digest, disclosure and route name |
 | cycles | settled assessment digest, actions such as correct and review, additions such as `{"corrections":1,"rounds":1}` |
+| advance | nextPhase, candidate, inputs, mode, correctionsUsed and spend |
 | source | before and candidate SHAs, unchanged inputs, sorted paths, rejected evidence reference digest and gateEvidence digest |
 | integration | candidate, inputs, published, mergeCommit, integrated, finishReference, evidence, checkpoint and remote |
 | disposition | assessment digest, actions freeze and dispatch, disposition containing exact finding, owner, remedy, gate and evidence |
@@ -80,6 +83,23 @@ verified observations from retained artifacts before recording them. Supply a
 separate observation file and sha256 pair matching each of these three events. Never
 accept observations from the subject or rely on a status string alone.
 
+## Moving between phases
+
+Keep the original held snapshot and journal. Sign `advance` with the current
+phase and predecessor, verified Goal-First mode, committed candidate and
+inputs, source correctionsUsed and current ledger spend. Move from planning
+to implementation or review, from implementation to review or finish, or
+from review to finish. Execution reviews use the review phase. Close open
+obligations before finish. An advance grants no work. Obtain a fresh
+assessment and signed cycles for each increase in the new phase.
+
+The journal retains prior usage, revocations and obligations. Unused cycle
+allowances expire at transition. Count settled and reserved reviews across
+phases. For example, after consuming 13 reviews against an original 12,
+a fresh review increment of one permits 14 in total. Check the phase round
+limit separately. Implementation accepts only correction increments.
+Finish accepts only review and round increments.
+
 ## Source corrections
 
 Use a signed `source` event after each authorized implementation or review
@@ -97,11 +117,11 @@ signed gateEvidence and a fresh receipt. Publication requires that candidate
 or its direct native task-only child with unchanged normalized planning files.
 A different source revision requires a new signed correction and fresh proof.
 
-Use the held phase for both dispatch decisions. After cycle expiry, accept
-only completed corrections backed by the exact journal and delivery history.
-A new dispatch still requires live capacity.
+Use the current journal phase for both dispatch decisions. Verify an exact
+completed result even after expiry or review-only recovery with no source
+event. Dispatch, correction and boundary continuation require live authority.
 
-After exact closure and protected integration, seal the journal with a signed
+After exact closure and protected integration, seal source work with a signed
 `integration` event. Bind the reviewed candidate and inputs, published SHA,
 merge commit and integrated head. Use the protected finish grant reference
 as finishReference. Pass the verified prepare-closure report, checkpoint and
@@ -110,6 +130,10 @@ finishCheckpoint and finishRemote. Sign their hashes as evidence, checkpoint
 and remote respectively. Preserve reviewed files through the merge. Only
 archive and spec stamping may use the integrated publication base. Obtain
 separate finish review authority for the archive diff against that base.
+Close and integration only record evidence. They remain available past the
+work deadline or without spare assessment capacity. Current custody, fresh
+signatures where required, revocations and exact proof still apply. New
+assessments and grants remain subject to the deadline and resource checks.
 
 ## Resume
 

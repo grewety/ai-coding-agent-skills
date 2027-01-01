@@ -267,7 +267,7 @@ function verifyLedger(spend, policy, excluded, recovery) {
 
 export function recoverySpend(policy, held, original, excluded, locked = false, keyPin) {
   const { ledgerRoot, changeIdentity, hostSha256 } = policy;
-  const phase = held.phase === "planning" ? "planning" : "execution";
+  const phase = ["planning", "finish"].includes(held.phase) ? held.phase : "execution";
   const observation = { locked, keyPin };
   const fingerprint = verifyLedger({ ledgerRoot, ledgerIdentity: changeIdentity, change: held.change,
     hostSha256, phase, head: held.candidate }, original, excluded, observation);

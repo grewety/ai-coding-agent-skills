@@ -986,7 +986,11 @@ Only the named phase may use added rounds and reviews. For planning, derive
 recoveryBinding after the validated correction. Verify it against the retained
 journal at freeze even when a later closure has advanced the predecessor.
 
-For implementation and review recovery, use the signed journal's latest
+Follow signed phase advances in the same journal. Use fresh assessments
+and phase grants when extending execution or finish. Count settled and held
+reviews across phases and retain prior charges. Unused increments stay in
+their original phase. Task-Guided source recovery stops before assessment.
+For Goal-First implementation and review recovery, use the signed journal's latest
 candidate for execution review. A finish review has its own phase grant.
 It can target that candidate or use it as the verified base of the finish
 diff. It inherits charges without extra execution rounds or reviews.
