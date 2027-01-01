@@ -21,7 +21,7 @@ import { piReviewer } from "../skills/autonomous-ai-agents/autonomous-implementa
 import { admitReceipt, reviewPrompt, receiptContext, directPacketPrompt, packetIdentity, verifyDirectPacket,
   legacyReviewArtifacts, legacyReviewStatus, ReceiptFramingError }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-receipt.mjs";
-import { createDirectPacket, invocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
+import { createDirectPacket, directReviewHost, invocation } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { convergencePacket, startConvergenceReview } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs";
 import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
@@ -193,6 +193,29 @@ test("the native supervisor applies Windows long paths and settles cancellation 
   assert.equal(supervisorWorkingDirectory(namespace + overMaxCwd, "win32"), namespace + overMaxCwd);
   assert.equal(supervisorWorkingDirectory(overMaxCwd, "linux"), overMaxCwd);
   assert.equal(supervisorExecutablePath(long + ".BAT . ", "win32"), long + ".BAT . ");
+  for (const [metadata, args, timeoutMs, expected] of [
+    [true, ["--help"], 1000, 250],
+    [true, ["--version"], 120, 120],
+    [true, ["--max-turns", "SYNTHETIC_NONINTEGER", "--version"], 1000, 0],
+    [false, ["--help"], 1000, 0],
+    [false, ["--review"], 1000, 0],
+  ]) {
+    let payload;
+    const launch = { executable: "fixture", args, env: {}, input: "" };
+    await superviseReview("python", launch, { cwd: ".", metadata, timeoutMs, postLeaderGraceMs: 500 }, {
+      platform: "linux",
+      start() {
+        const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+        child.stdin.once("data", bytes => {
+          payload = JSON.parse(bytes);
+          queueMicrotask(() => child.emit("close", 1));
+        });
+        return child;
+      },
+    });
+    assert.equal(payload.postLeaderGraceMs ?? 0, expected);
+    assert.equal(Boolean(payload.allowBrokenPipeGrace), expected > 0);
+  }
   for (const [timeoutMs, cwd, expectedCwd, expectedPayloadCwd, executable, expectedExecutable] of [
     [600000, maxCwd, maxCwd, maxCwd, long + ".cmd", long + ".cmd"],
     [1800000, overMaxCwd, namespace + overMaxCwd, null, long + ".cmd", long + ".cmd"],
@@ -217,6 +240,7 @@ test("the native supervisor applies Windows long paths and settles cancellation 
           assert.deepEqual(request.argv, [expectedExecutable, "--review"]);
           assert.equal(request.cwd, expectedPayloadCwd);
           assert.equal(request.timeoutMs, timeoutMs);
+          assert.equal(request.postLeaderGraceMs ?? 0, 0);
           assert.equal(Buffer.from(request.input, "base64").toString(), "review prompt");
           queueMicrotask(() => controller.abort());
         });
@@ -311,6 +335,8 @@ test("offline --admit binds runtime limits and ledger, publishes privately and r
     { env: fixture.env, encoding: "utf8", timeout: process.platform === "win32" ? 120000 : 30000 });
   const { maxBudgetUsd, runTimeoutMs, ...newHost } = JSON.parse(await readFile(fixture.file("host.json")));
   const config = { ...newHost, schemaVersion: 4 };
+  assert.throws(() => directReviewHost({ ...config, postLeaderGraceMs: 250 }));
+  assert.throws(() => directReviewHost({ ...config, reviewer: { ...config.reviewer, postLeaderGraceMs: 250 } }));
   await writeFile(fixture.file("host.json"), jsonBytes(config));
   const expect = { ...fixture.expect, configurationSha256: hash(jsonBytes(config)) };
   await writeFile(fixture.file("expect.json"), jsonBytes(expect));

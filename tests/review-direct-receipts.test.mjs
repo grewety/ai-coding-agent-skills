@@ -344,6 +344,7 @@ for (const client of ["grok", "codex", "agy", "pi", "claude"]) {
         if (mode === "approach") assert.equal(verified.approach.action, "freeze-ready");
         else assert.equal(verified.result.verdict, "no_findings");
         const launch = await readFile(path.join(f.output, "launch.json"), "utf8");
+        assert.ok(!launch.includes("postLeaderGraceMs"));
         assert.ok(!launch.includes(f.env.HOME) && !launch.includes("fixture-host-login"));
         if (client === "agy" && mode === "candidate") {
           const retained = JSON.parse(launch).launches[0];

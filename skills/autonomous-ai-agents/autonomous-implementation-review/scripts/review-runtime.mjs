@@ -103,7 +103,8 @@ export async function observeDirectRuntime(config, excluded, { probe = false, de
       const timeoutMs = containedTimeout(5000, deadline);
       need(timeoutMs > 0, "Standalone probe metadata deadline exhausted");
       const proc = await superviseReview(python, { executable, args, env, input: "" },
-        { cwd: scratch, timeoutMs, noFork: process.platform === "darwin", metadata: true });
+        { cwd: scratch, timeoutMs, noFork: process.platform === "darwin", metadata: true,
+          postLeaderGraceMs: expectedCode === 0 ? 250 : 0 });
       settled = proc.quiescent;
       need(proc.outcome === "exit" && proc.quiescent && proc.code === expectedCode,
         `${client} did not settle successfully while reporting native ${label}` +

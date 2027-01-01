@@ -103,18 +103,24 @@ if __name__ == "__main__":
         os._exit(1)
 `;
 
-export async function superviseReview(python, launch, { cwd, timeoutMs, signal, noFork = false, metadata = false },
+export async function superviseReview(python, launch,
+  { cwd, timeoutMs, signal, noFork = false, metadata = false, postLeaderGraceMs = 0 },
   { start = spawn, script = helper, platform = process.platform } = {}) {
   const maximum = platform === "win32" || platform === "linux" ? 1800000 : 600000;
   need(Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= maximum, "Invalid reviewer wall-clock bound");
   const emptyCapture = () => ({ ...unavailableProcess, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
   if (signal?.aborted) return { ...emptyCapture(), outcome: "canceled", quiescent: true };
   const { executable, args, env, input } = launch;
+  const capabilityProbe = platform === "linux" && metadata === true &&
+    ["--help", "--version"].includes(args.at(-1)) && !args.includes("--max-turns");
+  need(Number.isSafeInteger(postLeaderGraceMs) && postLeaderGraceMs >= 0, "Invalid metadata grace");
+  const grace = capabilityProbe ? Math.min(postLeaderGraceMs, timeoutMs, 250) : 0;
   const longCwd = platform === "win32" && cwd.length >= 259;
   const nativeCwd = supervisorWorkingDirectory(cwd, platform);
   const nativeExecutable = supervisorExecutablePath(executable, platform);
   const payload = { argv: [nativeExecutable, ...args], cwd: longCwd ? null : nativeCwd,
     env, timeoutMs, stdoutLimit, stderrLimit, noFork,
+    ...(grace ? { postLeaderGraceMs: grace, allowBrokenPipeGrace: true } : {}),
     input: Buffer.from(input).toString("base64") };
   return new Promise((resolve) => {
     let stderrBytes = 0;

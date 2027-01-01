@@ -69,6 +69,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 
 ## Work Guidance
 
+- Test Linux metadata probe settlement.
 - Test rotation under umasks 002, 022 and 077.
 - Run all six tick suites. Cap Blacksmith PR jobs at 300s.
 

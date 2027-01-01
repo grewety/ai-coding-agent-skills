@@ -65,18 +65,24 @@ const detached = (script) => `
 test("opt-in teardown grace requires natural quiescence within the worker limits", linuxOnly, async () => {
   const grace = { postLeaderGraceMs: 250 };
   const orderly = detached('setTimeout(() => console.log("teardown"), 50)');
+  const failed = await run(orderly.replace("process.exit(0)", "process.exit(1)"), grace);
+  assert.equal(failed.code, 1);
+  assert.equal(failed.outcome, "surviving-descendants");
+  assert.equal(failed.quiescent, true);
   const result = await run(orderly, grace);
   assert.deepEqual({
     outcome: result.outcome, code: result.code, signal: result.signal,
     quiescent: result.quiescent, stdout: result.stdout.toString(),
   }, { outcome: "exit", code: 0, signal: null, quiescent: true, stdout: "teardown\n" });
   assert.equal((await run(detached('setTimeout(() => console.log("teardown"), 1000)'))).outcome, "surviving-descendants");
-  for (const [script, outcome] of [
-    ["setInterval(() => {}, 1000)", "surviving-descendants"],
-    ['setTimeout(() => process.kill(process.pid, "SIGKILL"), 50)', "surviving-descendants"],
-    ['setTimeout(() => process.stdout.write("x".repeat(8192)), 50)', "stdout-quota"],
+  const detachedSigpipe = `const c = require("node:child_process").spawn("/usr/bin/python3", ["-c", "import os,signal,time;signal.signal(signal.SIGPIPE,signal.SIG_DFL);time.sleep(0.05);os.kill(os.getpid(),signal.SIGPIPE)"], {detached:true,stdio:"ignore"}); c.unref(); process.exit(0);`;
+  for (const [script, outcome, raw] of [
+    ["setInterval(() => {}, 1000)", "surviving-descendants", false],
+    ['setTimeout(() => process.kill(process.pid, "SIGKILL"), 50)', "surviving-descendants", false],
+    [detachedSigpipe, "surviving-descendants", true],
+    ['setTimeout(() => process.stdout.write("x".repeat(8192)), 50)', "stdout-quota", false],
   ]) {
-    const refused = await run(detached(script), grace);
+    const refused = await run(raw ? script : detached(script), grace);
     assert.equal(refused.outcome, outcome);
     assert.equal(refused.quiescent, true);
   }
@@ -96,6 +102,29 @@ module = importlib.util.spec_from_file_location("worker", sys.argv[1])
 worker = importlib.util.module_from_spec(module)
 module.loader.exec_module(worker)
 spec = json.loads(sys.argv[2])
+for invalid in (-1, 251, 0.5, True):
+    try:
+        worker.run(dict(spec, postLeaderGraceMs=invalid))
+    except ValueError:
+        continue
+    raise AssertionError("invalid grace accepted")
+for bad_pipe in (1, "yes"):
+    try:
+        worker.run(dict(spec, allowBrokenPipeGrace=bad_pipe))
+    except ValueError:
+        continue
+    raise AssertionError("invalid broken-pipe grace accepted")
+try:
+    worker.run(dict(spec, postLeaderGraceMs=0, allowBrokenPipeGrace=True))
+except ValueError:
+    pass
+else:
+    raise AssertionError("broken-pipe grace accepted without grace")
+pipe_child = "import os,signal,time\\nsignal.signal(signal.SIGPIPE,signal.SIG_DFL)\\nr,w=os.pipe()\\nif os.fork():\\n os._exit(0)\\nos.setsid()\\nos.close(w)\\nos.read(r,1)\\ntime.sleep(0.05)\\nos.kill(os.getpid(),signal.SIGPIPE)\\n"
+pipe_spec = dict(spec, argv=[sys.executable, "-I", "-B", "-c", pipe_child], timeoutMs=2000, postLeaderGraceMs=250)
+assert worker.run(pipe_spec)["outcome"] == "surviving-descendants"
+pipe_ok = worker.run(dict(pipe_spec, allowBrokenPipeGrace=True))
+assert pipe_ok["outcome"] == "exit" and pipe_ok["code"] == 0 and pipe_ok["quiescent"] is True
 real_clock = worker.time.monotonic
 real_reap = worker.reap
 start = real_clock()

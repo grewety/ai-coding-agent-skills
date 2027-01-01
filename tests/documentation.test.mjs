@@ -1708,6 +1708,10 @@ test("candidate guidance links the annotated rubric and local convention contrac
   const guide = await readFile(new URL("../docs/claude-reviewer.md", import.meta.url), "utf8");
   const reference = await readFile(new URL("../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md", import.meta.url), "utf8");
   assert.match(guide, /worker-handoff\.md#annotated-candidate-review/);
+  for (const text of [guide, reference]) {
+    assert.match(text, /--help.*--version.*250 ms/);
+    assert.match(text, /surviving-descendants/);
+  }
   for (const phrase of ["## Annotated candidate review", "annotated-diff-v1", "unanchored-defect", "V0 vertical slice",
     "specializes: autonomous-implementation-review", "invalid-review-local"]) assert.ok(reference.includes(phrase));
 });
