@@ -404,6 +404,14 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     commitFixture(root);
     const result = run();
     assert.equal(result.headroom[0].source, "repository");
+    const extendedPolicy = { ...policy, unrelatedBuildBudgetMs: 3000 };
+    await write(root, "scripts/limits.json", JSON.stringify(extendedPolicy));
+    gitIn(root, "add", "scripts/limits.json");
+    commitFixture(root);
+    const extended = run();
+    assert.equal(extended.headroom[0].source, "repository");
+    assert.deepEqual(extended.signals.map(row => [row.signal_key, row.headroom]),
+      result.signals.map(row => [row.signal_key, row.headroom]));
     const liveLegacy = { ...policy, expandedPackages: ["fixture"], defaultPackageFileMax: 150,
       defaultScriptWarnBytes: 50000, defaultScriptMaxBytes: 120000 };
     await write(root, "scripts/limits.json", JSON.stringify(liveLegacy));
@@ -564,7 +572,7 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     assert.equal(allClear.headroom.coverage.complete, true);
     assert.deepEqual(allClear.headroom.measurements.map(row => row.severity), ["clear", "clear", "clear", "clear", "clear"]);
     for (const selected of [[], [measurements.find(row => row.kind === "skill-files")]]) {
-      const partialReport = await pin("candidate-report.json", { ok: true, warnings: [
+      const partialReport = await pin("partial-candidate-report.json", { ok: true, warnings: [
         { check: "byte_caps", message: "scripts/example.mjs: 50000 bytes (headroom warning at 50000)" },
       ], failures: [], checks: [
         { name: "byte_caps", status: "passed", details: [] },
@@ -584,12 +592,17 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     await pin("capture.json", { ...capture, candidate: "b".repeat(40) });
     assert.equal(run().headroom.status, "unavailable");
     assert.deepEqual(run().candidates, []);
-    const wrongIdentity = await pin("capture.json", { ...capture, report: clearReport,
-      measurements: clearMeasurements, candidate: "b".repeat(40) });
-    const repinned = await pin("headroom.json", { ...identity, policy, candidate_check: wrongIdentity });
-    await pin(waveRecord, { ...record, candidate_headroom: { ...repinned, change_id, candidate } });
-    assert.equal(run().headroom.status, "unavailable");
-    assert.deepEqual(run().candidates, []);
+    const replayIdentity = async captureCandidate => {
+      const candidate_check = await pin("capture.json", { ...capture, report: clearReport,
+        measurements: clearMeasurements, candidate: captureCandidate });
+      const repinned = await pin("headroom.json", { ...identity, policy, candidate_check });
+      await pin(waveRecord, { ...record, candidate_headroom: { ...repinned, change_id, candidate } });
+      return run();
+    };
+    assert.equal((await replayIdentity(candidate)).headroom.status, "measured");
+    const wrongIdentity = await replayIdentity("b".repeat(40));
+    assert.equal(wrongIdentity.headroom.status, "unavailable");
+    assert.deepEqual(wrongIdentity.candidates, []);
   });
   await t.test("candidate headroom rejects contradicted cap warnings and failures", async () => {
     const { auditCandidateHeadroom } = await loadWiki("wiki-heartbeat");
@@ -641,6 +654,13 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     assert.equal(partialCurrent.status, "measured");
     assert.equal(partialCurrent.coverage.complete, false);
     assert.deepEqual(partialCurrent.coverage.observed, historical.coverage.observed);
+    const extended = replay("packages", ordinary, [], [], { ...candidateLimits, unrelatedBuildBudgetMs: 3000 }, true);
+    assert.equal(extended.status, "measured");
+    assert.deepEqual(extended.measurements, partialCurrent.measurements);
+    for (const expandedPackages of [["fixture", "fixture"], [""], ["invalid/slug"], [42]]) {
+      const invalid = replay("packages", ordinary, [], [], { ...legacy, expandedPackages }, true);
+      assert.deepEqual(invalid, { status: "unavailable", reason: "unverified" }, JSON.stringify(expandedPackages));
+    }
     const root = { ...ordinary, key: "scripts/root.mjs", value: 131 };
     const advisory = replay("byte_caps", root, [{ check: "byte_caps",
       message: "scripts/root.mjs: 131 bytes (headroom warning at 125)" }], []);

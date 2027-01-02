@@ -131,12 +131,6 @@ const legacyRootScriptPath = /^scripts\/[^/]+\.mjs$/;
 const rootScriptPath = /^scripts\/(?:.+\/)?[^/]+\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
 const legacyLimitKeys = ["expandedPackages", "defaultPackageFileMax", "defaultScriptWarnBytes", "defaultScriptMaxBytes",
   "reviewerSkillMaxChars", "reviewerSkillWarnChars", "reviewerDistributionMaxChars"];
-const liveLimitKeys = new Set(["ciBlacksmithJobMaxSeconds", "ciBlacksmithWallWarnMs", "ciBlacksmithWallMaxMs",
-  "agentsRootMaxBytes", "agentsRootTargetBytes", "agentsChainMaxBytes", "agentsChainWarnBytes",
-  "agentsSiblingMaxBytes", "skillMdMaxBytes", "skillMdWarnBytes", "skillMdMaxLines", "specMaxBytes",
-  "specWarnBytes", "scriptMaxBytes", "scriptMaxLines", "scriptWarnBytes", "scriptInspectionMaxBytes",
-  "cleanupScanThresholdMs", "packageFileMax", "packageFileWarn", "readmeWarnBytes", "readmeMaxBytes",
-  "readmeMaxLines"]);
 const limitsPairs = [
   ["packageFileWarn", "packageFileMax"], ["scriptWarnBytes", "scriptMaxBytes"],
   ["skillMdWarnBytes", "skillMdMaxBytes"], ["skillMdMaxLines", "skillMdMaxLines"],
@@ -157,7 +151,6 @@ function readLimits(bytes) {
   const limits = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
       legacyLimitKeys.some(key => Object.hasOwn(limits, key)) ||
-      Object.keys(limits).some(key => !liveLimitKeys.has(key)) ||
       limitsPairs.some(([warn, max]) => !positiveInt(limits[warn]) || !positiveInt(limits[max]) || limits[warn] > limits[max]) ||
       !positiveInt(limits.scriptMaxLines) || limits.scriptInspectionMaxBytes !== limits.scriptMaxBytes) throw new Error("Invalid headroom policy");
   return limits;
@@ -167,7 +160,9 @@ function readHistoricalLimits(bytes) {
   const limits = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (!limits || typeof limits !== "object" || Array.isArray(limits)) throw new Error("Invalid historical policy");
   const legacy = legacyLimitKeys.some(key => Object.hasOwn(limits, key));
-  if (legacy && (!Array.isArray(limits.expandedPackages) || limits.expandedPackages.some(name => typeof name !== "string") ||
+  if (legacy && (!Array.isArray(limits.expandedPackages) ||
+      limits.expandedPackages.some(name => typeof name !== "string" || !slugPattern.test(name)) ||
+      new Set(limits.expandedPackages).size !== limits.expandedPackages.length ||
       [["packageFileWarn", "packageFileMax"], ["packageFileWarn", "defaultPackageFileMax"],
         ["scriptWarnBytes", "scriptMaxBytes"], ["defaultScriptWarnBytes", "defaultScriptMaxBytes"],
         ["skillMdWarnBytes", "skillMdMaxBytes"], ["skillMdMaxLines", "skillMdMaxLines"],
