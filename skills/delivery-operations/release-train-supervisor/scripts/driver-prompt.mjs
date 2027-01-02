@@ -387,7 +387,7 @@ function wikiAbsence(vault, brief, records, legacy, config, explicit, structural
   }
 }
 
-function wikiHeader(file, privateNote = false, brief = false) {
+export function wikiHeader(file, privateNote = false, brief = false) {
   const bytes = readBytes(file, 1024 * 1024);
   const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
@@ -708,11 +708,10 @@ export function prepareDriverPrompt(prompt, options) {
   return storeDriverBrief(prompt, options).pointer;
 }
 
-export function storeDriverBrief(prompt, { recordsRoot, change, request, quoting, verifyWindows } = {}) {
+export function renderDriverBrief(prompt, { recordsRoot, change, request, quoting } = {}) {
   verifyPrompt(prompt);
   if (!["powershell", "posix"].includes(quoting)) throw new Error("Private prompt transport qualification is missing");
   const directory = driverBriefDirectory({ recordsRoot, change, request });
-  const verify = () => verifyPrivateDirectory(directory, verifyWindows);
   const requestId = createHash("sha256").update(request).digest("hex");
   const filename = path.join(directory, "brief-" + requestId + ".txt");
   if (/\p{Cc}/u.test(filename)) throw new Error("Invalid private prompt path");
@@ -723,6 +722,13 @@ export function storeDriverBrief(prompt, { recordsRoot, change, request, quoting
   if (pointer.length > promptLimit || bytes.length > recordLimit) {
     throw new Error("Private brief or rendered pointer exceeds its limit");
   }
+  return { file: filename, pointer };
+}
+
+export function storeDriverBrief(prompt, options = {}) {
+  const { file: filename, pointer } = renderDriverBrief(prompt, options);
+  const bytes = Buffer.from(prompt);
+  const verify = () => verifyPrivateDirectory(path.dirname(filename), options.verifyWindows);
   verify();
   try {
     publishBytes(filename, bytes, { beforePublish: verify });

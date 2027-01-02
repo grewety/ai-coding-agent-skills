@@ -235,6 +235,10 @@ allowed under remaining authority and record any blocked step.
    prove startup and carry forward the same grant, counts and deadline.
    Repeat from live reconciliation. Never repeat an uncertain launch.
 
+## Core wave accounting
+
+For [Core wave dispatch](herdr.md#core-wave-dispatch), dedicate a fresh project grant to `--wave-launch`. Preserve the sealed `grant.json`. Count distinct `waves/<wave_id>/wave-launch.json` starts against `waves_remaining` under the project claim. Exclude verified pre-grant launches on other grants or manual routes. Reconcile later handovers against original attempts. A separately authorized recovery reuses the start even at zero and lists only reconciled, unattempted or retired slots. Omit completed live Drivers. Use `--batch-grant` for decisions without spending another wave. Keep tick and wiki planning read-only for these records.
+
 ## Grant and stop conditions
 
 Optional `store_id` uses the store-ID grammar (up to 128 lowercase ASCII letters or digits in single-hyphen-separated groups), must agree with other bindings and changes the grant digest only when present.

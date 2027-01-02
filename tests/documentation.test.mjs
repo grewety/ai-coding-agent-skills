@@ -93,6 +93,7 @@ test("Herdr Core operator guidance binds interactive launches and retirement to 
   const operations = await readFile(new URL("../docs/delivery-operations.md", import.meta.url), "utf8");
   for (const guide of [herdr, operations]) {
     const quiet = guide.split("## Quiet Driver launches")[1].split("\n## ")[0];
+    for (const flag of ["--wave-launch", "--batch-grant", "--dry-run", "--json"]) assert.ok(guide.includes(flag));
     for (const phrase of ["herdr-core-launch.mjs", 'hc run --bg --no-parent --no-notify --label "herdr.space=<space_id>"',
       '--label "ovis.workspace=<name>"', '--label "attempt=<uuid>"', "hc ls --json", "hc server status --json",
       'labels["herdr.space"]']) assert.ok(quiet.includes(phrase), phrase);
@@ -832,12 +833,12 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.71\.0/);
+      assert.match(source, /1\.72\.0/);
       if (file === "docs/delivery-operations.md") {
         assert.match(source, /default-uninitialized/);
         assert.match(source, /0700\s+directories and 0600 files/);
       }
-      assert.match(source, /Supervisor is 1\.38\.0/);
+      assert.match(source, /Supervisor is 1\.39\.0/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

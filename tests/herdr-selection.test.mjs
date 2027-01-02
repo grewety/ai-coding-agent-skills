@@ -313,3 +313,22 @@ test("Herdr retries reach later pending cards while reporting the first failure"
   assert.deepEqual(reconcileAttention(context, route), { localAlertError: "card-expired" });
   assert.deepEqual(calls, [offline.cardId, valid.cardId]);
 });
+
+test("Batch live checks reject shell foreground and changed directory identity across native hosts", async () => {
+  const { terminalBinding, liveRegularAgent } = await import(
+    "../skills/delivery-operations/release-train-supervisor/scripts/herdr-core-launch.mjs");
+  for (const cwd of ["/fixture/linux/driver", "/Volumes/fixture/driver", "C:\\Fixture"]) {
+    const request = { name: "fixture", workspace: { path: cwd, id: "1:2" }, attempt: "fresh", coreId: "core" };
+    const row = { address: "t2", name: request.name, created_ms: 123, pid: 40, cwd,
+      state: "live", labels: { attempt: request.attempt }, foreground: { name: "codex" } };
+    assert.equal(terminalBinding(row, request, () => request.workspace).directoryId, "1:2");
+    assert.equal(liveRegularAgent(row, "codex"), true);
+    for (const name of ["bash", "pwsh.exe", "cmd.exe"]) {
+      assert.equal(liveRegularAgent({ ...row, foreground: { name }, argv: ["codex"] }, "codex"), false);
+    }
+    assert.throws(() => terminalBinding(row, request, () => ({ id: "1:3" })));
+    for (const patch of [{ pid: 0 }, { created_ms: -1 }, { address: "bad" }, { labels: {} }]) {
+      assert.throws(() => terminalBinding({ ...row, ...patch }, request, () => request.workspace));
+    }
+  }
+});

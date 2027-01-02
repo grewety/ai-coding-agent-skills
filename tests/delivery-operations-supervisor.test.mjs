@@ -1357,6 +1357,31 @@ testBeforeClaim([["rollback"]]);
 testRunnerSettlement();
 
 fixtureTest("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
+  await t.test("Wave accounting excludes verified legacy launches without starts", async () => {
+    const { reconcileWaveHistory } = await loadSupervisor("handover-write");
+    const now = Date.now();
+    const at = seconds => new Date(now + seconds * 1000).toISOString();
+    const grant = { grant_id: "bounded", issued_at: at(-20), waves_remaining: 2 };
+    const legacy = { change_id: exampleId, phase: "planning", wave_id: "legacy", route: "manual",
+      session: "prior", attempt: "old", created_at: at(-30) };
+    const first = { change_id: "another-" + "0".repeat(26), phase: "planning", wave_id: "first",
+      session: "active", attempt: "new", grant_id: grant.grant_id, created_at: at(-9) };
+    const start = { project: "alpha", grant_id: grant.grant_id, wave_id: "first", created_at: at(-10),
+      changes: [first.change_id] };
+    const history = { launches: [legacy, first], starts: [start], attempts: [], retirements: [],
+      handovers: [legacy, first].map(({ change_id, session }) => ({ change_id, session, updated_at: at(-1) })) };
+    const balance = () => grant.waves_remaining - reconcileWaveHistory("", "alpha", grant, now, history).consumed;
+    assert.equal(balance(), 1);
+    history.starts.push({ ...start, wave_id: "second", created_at: at(-1) });
+    assert.equal(balance(), 0);
+    for (const patch of [{ created_at: grant.issued_at }, { created_at: "unknown" }, { grant_id: "bounded" }]) {
+      history.launches[0] = { ...legacy, ...patch };
+      assert.throws(balance);
+    }
+    history.launches[0] = legacy;
+    history.handovers[0].session = "wrong";
+    assert.throws(balance);
+  });
   const { retireDriver } = await loadSupervisor("driver-retirement");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "retirement-")));
   t.after(() => removeScratch(root));

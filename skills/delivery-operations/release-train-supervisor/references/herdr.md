@@ -1,5 +1,46 @@
 # Herdr observation example
 
+## Core wave dispatch
+
+Use `node <supervisor-package>/scripts/herdr-core-launch.mjs --wave-launch <request.json> --dry-run --json` by default for approved multi-slot launches. For one or more live recipients substitute `--batch-grant`. Supply an absolute canonical request outside Git in a private directory. Use mode 0700 for directories and 0600 for files or owner-only Windows ACLs. The preview checks shape and rendered length without running commands. Windows ACLs and all live checks remain pending. Only remove `--dry-run` after independent confirmation of the exact request digest and phase grants.
+
+A synthetic launch request follows. Replace all example identities and paths. Supply one ordered entry per change, with no arbitrary arguments.
+
+```json
+{
+  "schema_version": 1,
+  "project": "demo",
+  "wave_id": "wave-7",
+  "repository": "/example/product",
+  "records_root": "/example/private",
+  "slots": [{
+    "change_id": "demo-00000000000000000000000000",
+    "phase": "phase1",
+    "base": "0000000000000000000000000000000000000000",
+    "destination": "/example/trees/demo-00000000000000000000000000",
+    "agent": "codex",
+    "branch": "change/demo-00000000000000000000000000",
+    "brief": "/example/private/changes/demo-00000000000000000000000000/phase1-instructions.md"
+  }]
+}
+```
+
+For grants replace `branch` and `brief` with `decision`, `checkpoint` and `session`, the absolute paths to `operator-decision.json`, `driver-handover.json` and `launch.json` in the direct per-change records directory. See [decision publication](handover.md#supervisor-decision) and [wave accounting](wave-train.md#core-wave-accounting).
+
+### Host qualification
+
+Set `HERDR_SUPERVISOR_VAULT` independently to the verified vault and bind repository and records roots in its ignored `_meta/local.md`. Pin an independently qualified read-only project adapter with `HERDR_SUPERVISOR_READER` (absolute Node script) and `HERDR_SUPERVISOR_READER_SHA256`. Never derive these values from a request or brief. The host supplies project-specific live observations. Without that integration leave execution on hold. Qualify each OS and interactive agent separately before use.
+
+The reader receives `--read-only` and one JSON query on stdin. Reply on stdout with a JSON object echoing the fresh `nonce` with current UTC `observed_at` and `verified: true` only after successful live checks. No request can choose a command. Keep diagnostics private.
+
+- For `operation: admission`, resolve the independently confirmed selection by `project`, `wave_id`, `digest` and `launch`. Bind `request_sha256`, `profile_sha256` for PROJECT.md, `repository`, `origin`, optional override `space`, UTC `issued_at` and `expires_at`. Verify `confirmed`, `ready`, `claim`, `leases`, `all_pr_pages_reconciled`, `inventory_complete`, `history_complete` and `paused: false`. Refresh all open PR pages, active Now inventory, claims and pause controls on every call.
+- Return project and claim participation as `wave_train` and `claim_wave_train`. For bounded projects verify `grant_sha256`, `grant_id`, `deadline`, `auto_promote`, `auto_approve`, `grant_current`, `route_separated` and launch-only `dedicated`. For recovery verify `recovery`, a distinct `recovery_reference` and `reconciled`.
+- Key `slots` by change ID. Verify each `change_id`, `phase`, `base`, `head`, `destination`, `agent`, `qualified`, `literal_limit`, `brief_sha256`, `scope_paths`, `initial` or `checkpoint_verified`, `reference`, `authorized`, `revoked`, `issued_at` and `expires_at` from independent sealed phase records. Require `phase_verified` and `authority_sha256`. Bind any direct per-change grant and planning continuation with `phase_sha256` and `continuation_sha256`. Verify their custody separately and reject conflicting or revoked authority. Run trusted overlap-check against every Now peer. For each peer key in `overlap` bind `peer_sha256`, `primary_disjoint`, `result: pass` and the `shared` list allowed by project `parallel_companions`.
+- Launch observations also verify `instructions_sha256`, `unoccupied`, `promoted`, `retired_attempts`, `intake` and `openspec_mode`. For decisions supply verified [checkpoint observations](handover.md#supervisor-decision).
+- For `operation: native-input`, check the bound terminal and native session for the exact submitted text after the intent time. Echo `attempt`, `line_sha256` and `request_sha256` with terminal ID `session`, UTC `observed_at` and status `delivered`. Report `pending-exact-draft` only for that literal unsent draft. This permits one Enter after another live check.
+
+Results contain ordered indexes, lengths, outcome codes and monitor obligations. `invalid-request` and `admission-held` stop before dispatch. For `dispatch-held`, preserve completed, held and unattempted slots. Reconcile private attempts, Core inventory, native session and checkpoint before separately authorized recovery. Never replay a send. Arm and verify one bounded monitor in the same turn per affected request, including uncertain delivery.
+
 ## Visible Core Driver logs
 
 For a separately authorized `codex exec` Driver in a visible Herdr Core

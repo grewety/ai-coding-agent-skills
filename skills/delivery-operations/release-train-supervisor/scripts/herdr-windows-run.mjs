@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { coreRunArgs, regularSpace, verifyCoreSpace } from "./herdr-core-launch.mjs";
+import { coreRunArgs, terminalBinding, liveRegularAgent, regularSpace, verifyCoreSpace } from "./herdr-core-launch.mjs";
 import { randomUUID } from "node:crypto";
 import {
   lstatSync, mkdirSync, realpathSync, rmSync,
@@ -23,7 +23,6 @@ const outputLimit = 1024 * 1024;
 const coreIdPattern = /^[0-9a-f]{32}$/;
 const control = /[\p{Cc}]/u;
 const terminalAddress = /^t[0-9a-z]+$/;
-const shellAgents = new Set(["bash", "zsh", "sh", "fish", "dash", "cmd", "pwsh", "powershell"]);
 function need(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -99,32 +98,6 @@ function json(call, args, ms) {
   const result = JSON.parse(call([args[0], "--json", ...args.slice(1)], ms));
   need(result && typeof result === "object" && !result.error, "Invalid Herdr response");
   return result;
-}
-
-function terminalBinding(observed, request, identify) {
-  need(observed.name === request.name && terminalAddress.test(observed.address) &&
-    Number.isSafeInteger(observed.created_ms) && observed.created_ms > 0 &&
-    Number.isSafeInteger(observed.pid) && observed.pid > 0 &&
-    observed.labels?.attempt === request.attempt && identify(observed.cwd).id === request.workspace.id &&
-    identify(request.workspace.path).id === request.workspace.id, "Herdr terminal or workspace identity differs");
-  return { address: observed.address, name: observed.name, created_ms: observed.created_ms, pid: observed.pid,
-    coreId: request.coreId, directoryId: request.workspace.id };
-}
-
-function coreExecutable(value) {
-  const executable = typeof value === "string" ? path.win32.basename(value).toLowerCase().replace(/\.exe$/, "") : "";
-  const aliases = { "claude-code": "claude", "grok-build": "grok", antigravity: "agy" };
-  return Object.hasOwn(aliases, executable) ? aliases[executable] : executable;
-}
-
-function liveRegularAgent(terminal, expected) {
-  if (terminal.state !== "live" || terminal.first_message?.sent === false) return false;
-  const foreground = coreExecutable(terminal.foreground?.name);
-  const argv0 = coreExecutable(terminal.argv?.[0]);
-  if (shellAgents.has(foreground) || shellAgents.has(argv0)) return false;
-  const app = terminal.status?.app;
-  if (app != null && coreExecutable(app) !== expected) return false;
-  return foreground === expected || coreExecutable(app) === expected || argv0 === expected;
 }
 
 export async function runCoreLifecycle(request, { call, persist, identify = directory, pause = delay, now = Date.now }) {

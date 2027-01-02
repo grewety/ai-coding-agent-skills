@@ -65,6 +65,10 @@ binding. The checkpoint remains available after an unavailable report.
 
 ## Supervisor decision
 
+For [Core wave dispatch](herdr.md#core-wave-dispatch), use `--batch-grant` for live Drivers. Keep the 500-character private launch pointer separate from the 650-character decision relay and honor tighter adapter limits. The Supervisor serializes publication, reserves each decision ID once and reads back the atomic replacement before send. Never put terminal identity in a decision.
+
+The qualified reader must rerun the verified delivery CLI `decision` or `brief-continue` route. Check short decisions and separate local grants against current operator records. Bind `route`, `delivery_verified`, `checkpoint_sha256`, `decision_sha256`, `session_sha256`, `stage`, `decision_id`, `action`, `approved`, `remaining`, `grantReference` and applicable `automatic`, `execution` or `finish` authority. Match `planCommit` and `planDigest` for freeze-ready and `candidate` for finish-ready. A relay grants no authority.
+
 After operator readback the Supervisor publishes the authorized decision
 using the installed contract. Check the descriptor's grant fields before
 writing. Keep unsupported policy settings in the separate policy record.

@@ -25,7 +25,7 @@ Supervisor and wiki are independent. Adopters control phase admission, grants, t
 
 - Supervisor owns [tick custody, Refinery, signed closeout, pinned hosts, patrol and recovery](release-train-supervisor/references/wave-train.md#private-patrol). Preserve verified custody, stop precedence and exclusive publication. Check guards before locking.
 
-Supervisor owns [portable dispatch](release-train-supervisor/references/dispatch.md), verified direct interactive Driver launch, Core space inheritance, one-shot monitoring and the private handover CLI with offline schemas and templates.
+Supervisor owns [portable dispatch](release-train-supervisor/references/dispatch.md), verified interactive Driver launch, `--wave-launch` and `--batch-grant`, Core space inheritance, one-shot monitoring and the private handover CLI with offline schemas and templates.
 
 - For transport, terminal reuse, retirement, exact-head closeout readback or companion preflight edits, first read [Driver safeguards](release-train-supervisor/references/driver-safeguards.md#lifecycle-guidance). Require qualified private briefs, explicit reuse and fully evidenced ordered retirement. Supervisor checks lifecycle and phase limits. Hold untrusted auto actions pending a reviewed digest match or explicit operator approval.
 - Keep [launches quiet](release-train-supervisor/references/driver-safeguards.md#operator-attention). Reserve local alerts and workspace attention for numbered Supervisor cards needing input.
