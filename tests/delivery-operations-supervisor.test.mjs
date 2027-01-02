@@ -586,6 +586,7 @@ console.log(${JSON.stringify(registry([registered]).stdout)});
         const original = process.env;
         const PATH = [bin, path.dirname(process.execPath), original.PATH].join(path.delimiter);
         process.env = { ...original, PATH, PRIVATE_FIXTURE: "omit" };
+        delete process.env.NODE_V8_COVERAGE;
         try {
           const report = await trainPreflight({ project: "alpha", root: vault, recordsRoot });
           assert.equal(report.ok, true, JSON.stringify(report));

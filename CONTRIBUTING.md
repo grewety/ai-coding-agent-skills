@@ -22,6 +22,31 @@ Run [the scoped checks](AGENTS.md#verification). Inspect `headroomAlerts` for ea
 - Keep Python sources under `skills/` and `scripts/` compatible with macOS Python 3.9. The candidate gate rejects the `strict` keyword on `realpath`. Verify existence and identity separately when a path must already exist.
 - The local candidate gate projects active delta spec sizes after archive and checks native CI shard expectations and Windows/macOS calibration inventories without running either test suite or changing workflow files.
 
+### Promoting a new capability
+
+Use OpenSpec archive for edits to an existing current spec alongside its active delta.
+An unchanged active sibling for the same capability can remain when the gate
+verifies that one base delta moved intact to its matching dated archive and
+that applying it to the base spec produces the exact current file. A copy,
+changed sibling or unrelated spec edit fails this check.
+
+The candidate gate accepts early promotion only when the current spec is absent
+from the comparison base and exactly one active delta defines that capability.
+Unchanged active changes count too. Keep files and ancestors free of links
+in the working tree, Git index and HEAD, even on systems that check out
+symbolic links as ordinary files.
+
+Use the [repository identity header](docs/openspec-metadata.md) for the new
+current spec and the capability path for its title. The simple promotion form
+starts with `# Spec Delta`, a meaningful `## Purpose` paragraph and only
+`## ADDED Requirements`. Give each requirement a normative statement and
+scenarios with WHEN and THEN bullets followed by optional nonempty AND
+bullets. Preserve the purpose, requirements,
+scenarios, spacing and final newline byte for byte. Only the identity header,
+the title `# <capability> Specification` and the heading `## Requirements`
+differ. Use archive for other forms. Run the candidate gate against the
+integrated base before publication.
+
 ## Documentation and distribution ownership
 
 - Root owns the `README.md` quickstart (at most 300 lines and 16,000 UTF-8 bytes) and specialized `docs/*.md` contracts. Keep package pins and handoff requirements in [environment preparation](docs/environment-preparation.md), executable installation recipes in [package installation](docs/package-installation.md) and launch controls in [standalone orchestration](docs/standalone-orchestration.md).

@@ -1,8 +1,10 @@
+import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
+import { checkCandidate } from "../scripts/check-candidate.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
-import { cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -272,6 +274,269 @@ test("modified requirements check spacing only for scenarios with matching base 
   const after = retained + "\n#### Scenario: New name\n" + step + "\n#### Scenario: New case\n" + step;
   assert.deepEqual(modifiedSpecFailures(before, after), ["Dropped scenario: Old name"]);
   assert.deepEqual(modifiedSpecFailures(before, "<!-- drop-scenario: Old name -->\n\n" + after), []);
+});
+
+async function promotionFixture(t, existing = {}) {
+  const { repo } = await fixture(t);
+  const put = async (name, value) => {
+    const file = path.join(repo, name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, value);
+  };
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", windowsHide: true });
+  const current = "openspec/specs/shared/spec.md";
+  const delta = "openspec/changes/active/specs/shared/spec.md";
+  const purpose = "Define how a shared report is produced.";
+  const requirements = `### Requirement: Report
+
+The tool SHALL produce a report.
+
+#### Scenario: Creation
+- **WHEN** a user runs the tool
+- **THEN** the report exists
+
+#### Scenario: Retry
+- **WHEN** the user retries
+- **THEN** the report is replaced
+`;
+  const source = `# Spec Delta
+
+## Purpose
+
+${purpose}
+
+## ADDED Requirements
+
+${requirements}`;
+  const expected = `---
+metadata_version: 1
+artifact: spec
+capability: shared
+---
+# shared Specification
+
+## Purpose
+
+${purpose}
+
+## Requirements
+
+${requirements}`;
+  const other = "openspec/changes/other/specs/shared/spec.md";
+  if (existing.archive) {
+    await put(".gitattributes", "*.md text eol=lf\n");
+    await put(current, expected.replace("produce a report", "produce a draft"));
+    await put(delta, source.replace("ADDED", "MODIFIED"));
+    await put(other, source.replace("Requirement: Report", "Requirement: Follow-up"));
+  }
+  if (existing.other) await put(other, source);
+  if (existing.current) await put(current, "Old spec");
+  git("init", "--quiet");
+  configureFixtureGit(repo);
+  git("add", ".");
+  const commit = () => git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid",
+    "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture");
+  commit();
+  const base = git("rev-parse", "HEAD").trim();
+  if (!existing.archive) await put(delta, source);
+  await put(current, expected);
+  const check = async () => {
+    const result = await checkCandidate({ repo, base, skipBuild: true, skipOpenspec: true, skipHermes: true });
+    assert.equal(result.checks.find(item => item.name === "repository")?.status, "passed");
+    return result.checks.find(item => item.name === "main_spec_edits")?.status;
+  };
+  return { repo, put, git, commit, delta, current, other, source, expected, purpose, check };
+}
+
+test("exact new spec promotion passes before staging, staged and committed", async t => {
+  const { git, check, commit } = await promotionFixture(t);
+  assert.equal(await check(), "passed");
+  git("add", ".");
+  assert.equal(await check(), "passed");
+  commit();
+  assert.equal(await check(), "passed");
+});
+
+test("new spec promotion rejects existing specs and competing active sources", async t => {
+  for (const existing of [{ current: true }, { other: true }]) {
+    const { check } = await promotionFixture(t, existing);
+    assert.equal(await check(), "failed");
+  }
+  const { put, check, source, other } = await promotionFixture(t);
+  await put(other, source);
+  assert.equal(await check(), "failed");
+});
+
+test("new spec promotion requires every byte of the stamped current spec", async t => {
+  const { put, check, current, expected, purpose } = await promotionFixture(t);
+  for (const value of [
+    expected.replace("metadata_version: 1", "metadata_version: 2"),
+    expected.replace("artifact: spec", "artifact: design"),
+    expected.replace("capability: shared", "capability: different"),
+    expected.replace("# shared", "# different"),
+    expected.replace(purpose, "Describe a different result."),
+    expected.split("#### Scenario: Retry")[0],
+    expected.replace("is replaced", "is retained"),
+    expected + "Extra text\n",
+    expected.slice(0, -1),
+  ]) {
+    await put(current, value);
+    assert.equal(await check(), "failed");
+  }
+});
+
+test("new spec promotion rejects matching malformed sources and postimages", async t => {
+  const { put, check, current, delta, expected, source, purpose } = await promotionFixture(t);
+  for (const [before, after] of [
+    [purpose, ""], [purpose, "TBD - update later."],
+    ["The tool SHALL", "The tool may"],
+    ["#### Scenario: Retry", "#### Scenario: Creation"],
+    ["- **WHEN** a user runs the tool", "- **AND** a user runs the tool"],
+    ["- **THEN** the report exists", "- **THEN** "],
+    ["- **THEN** the report is replaced", ""],
+    ["### Requirement: Report", "## MODIFIED Requirements\n\n### Requirement: Report"],
+    ["### Requirement: Report", "## ADDED Requirements\n\n### Requirement: Report"],
+    ["#### Scenario: Retry", "### Requirement: Report\n\nThe tool SHALL retry.\n\n#### Scenario: Retry"],
+  ]) {
+    await put(delta, source.replace(before, after));
+    await put(current, expected.replace(before, after));
+    assert.equal(await check(), "failed", after);
+  }
+  await put(delta, source.replace("ADDED", "REMOVED"));
+  await put(current, expected);
+  assert.equal(await check(), "failed");
+  const invalid = Buffer.from(source);
+  invalid[source.indexOf("user")] = 0xff;
+  await put(delta, invalid);
+  await put(current, expected.replace("user", "\uFFFDser"));
+  assert.equal(await check(), "failed");
+});
+
+test("new spec promotion rejects linked ancestors and linked files", async t => {
+  for (const name of ["delta", "current"]) {
+    const fixture = await promotionFixture(t);
+    const file = path.join(fixture.repo, fixture[name]);
+    const parent = path.dirname(file);
+    const target = path.join(fixture.repo, "alias");
+    await rename(parent, target);
+    await symlink(target, parent, "junction");
+    assert.equal(await fixture.check(), "failed", name + " ancestor");
+    await rm(parent);
+    await rename(target, parent);
+    await rename(file, target);
+    try {
+      await symlink(target, file, "file");
+    } catch (error) {
+      if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+      t.diagnostic("Windows denied file symlinks. Junction rejection verified.");
+      continue;
+    }
+    assert.equal(await fixture.check(), "failed", name + " file");
+  }
+});
+
+test("new spec promotion rejects invalid capability identity even when paths agree", async t => {
+  const { put, check, current, delta, expected, source } = await promotionFixture(t);
+  await put(delta.replace("/shared/", "/123/"), source);
+  await put(current.replace("/shared/", "/123/"), expected.replace("capability: shared", "capability: 123")
+    .replace("# shared", "# 123"));
+  assert.equal(await check(), "failed");
+});
+
+test("same-capability archive admits only the verified move with an unchanged active sibling", async t => {
+  const { repo, put, git, commit, delta, current, other, source, expected, check } = await promotionFixture(t, { archive: true });
+  const archived = delta.replace("/active/", "/archive/2027-01-01-active/");
+  const moved = source.replace("ADDED", "MODIFIED");
+  assert.equal(await check(), "failed", "direct edit");
+  await put(archived, moved);
+  assert.equal(await check(), "failed", "copy");
+  git("rm", "--quiet", delta);
+  await put(archived, moved + "\n");
+  assert.equal(await check(), "failed", "modified archive");
+  await put(archived, moved);
+  await put(current, expected + "Unrelated edit\n");
+  assert.equal(await check(), "failed", "unrelated edit");
+  await put(current, expected);
+  await put(other, source);
+  assert.equal(await check(), "failed", "changed sibling");
+  await put(other, source.replace("Requirement: Report", "Requirement: Follow-up"));
+  assert.equal(await check(), "passed", "worktree move");
+  await put(other, source.replace("Requirement: Report", "Requirement: Follow-up").replaceAll("\n", "\r\n"));
+  assert.equal(await check(), "failed", "Git-normalized sibling with different bytes");
+  await put(other, source.replace("Requirement: Report", "Requirement: Follow-up"));
+  const unrelated = archived.replace("01-active", "01-unrelated");
+  await rm(path.join(repo, archived));
+  await put(unrelated, moved);
+  assert.equal(await check(), "failed", "unrelated archive");
+  await rm(path.join(repo, unrelated));
+  await put(archived, moved);
+  git("add", ".");
+  commit();
+  assert.equal(await check(), "passed", "committed move");
+  await put(archived.replace("01-active", "02-active"), moved);
+  assert.equal(await check(), "failed", "ambiguous archive");
+});
+
+for (const stage of ["index", "HEAD"]) {
+  for (const file of ["openspec/specs/linked", "openspec/changes/other"]) {
+    test(`promotion rejects materialized ${stage} link at ${file}`, async t => {
+      const { git, repo, put, commit, check } = await promotionFixture(t);
+      git("config", "core.symlinks", "false");
+      await put("openspec/changes/README.md", "Active changes");
+      git("add", ".");
+      if (stage === "HEAD") commit();
+      assert.equal(await check(), "passed");
+
+      await put(file, file.startsWith("openspec/specs/") ? "shared" : "active");
+      const blob = git("hash-object", "-w", file).trim();
+      git("update-index", "--add", "--cacheinfo", "120000", blob, file);
+      git("checkout-index", "--force", file);
+      assert.ok((await lstat(path.join(repo, file))).isFile());
+      if (stage === "HEAD") {
+        commit();
+        git("update-index", "--cacheinfo", "100644", blob, file);
+      }
+      assert.equal(await check(), "failed");
+    });
+  }
+
+  test(`new spec promotion rejects ${stage} link modes even with regular worktree files`, async t => {
+    for (const role of ["delta", "current", "delta ancestor", "current ancestor"]) {
+      const fixture = await promotionFixture(t);
+      const { git, commit, check } = fixture;
+      git("config", "core.symlinks", "false");
+      const leaf = fixture[role.split(" ")[0]];
+      const file = role.endsWith("ancestor") ? path.posix.dirname(leaf) : leaf;
+      const blob = git("hash-object", "-w", leaf).trim();
+      git("update-index", "--add", "--cacheinfo", "120000", blob, file);
+      if (stage === "HEAD") {
+        commit();
+        if (file === leaf) git("update-index", "--cacheinfo", "100644", blob, file);
+        else git("add", "-A", file);
+        assert.match(git("ls-files", "--stage", leaf), /^100644 /);
+      }
+      assert.equal(await check(), "failed", role);
+    }
+  });
+}
+
+test("new spec promotion accepts AND only after WHEN and THEN with nonempty text", async t => {
+  const { put, current, delta, source, expected, check } = await promotionFixture(t);
+  const bullet = "- **THEN** the report exists";
+  const continuation = "- **AND** it is readable";
+  for (const [replacement, status] of [
+    [[bullet, continuation], "passed"],
+    [[bullet, continuation, "- **AND** the owner can edit it"], "passed"],
+    [[continuation, bullet], "failed"],
+    [[bullet, "- **WHEN** a user retries"], "failed"],
+    [[bullet, bullet], "failed"],
+    [[bullet, "- **AND**"], "failed"],
+    [[bullet, "- AND it is readable"], "failed"],
+  ]) {
+    await put(delta, source.replace(bullet, replacement.join("\n")));
+    await put(current, expected.replace(bullet, replacement.join("\n")));
+    assert.equal(await check(), status, replacement.join(" "));
+  }
 });
 
 test("promotion checks added and modified requirements against synthetic current specs", () => {
@@ -652,6 +917,7 @@ test("opt-in upstream probe runs scratch controls offline", { skip: process.plat
   let result;
   try {
     result = spawnSync(process.execPath, [probe, "--offline-controls"], {
+      // Collect the compatibility CLI itself. It isolates its strict child probes.
       env: { TMPDIR: scratch },
       stdio: ["ignore", capture.fd, capture.fd],
       timeout: 30_000,
