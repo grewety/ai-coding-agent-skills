@@ -4,6 +4,17 @@ import { access, readFile } from "node:fs/promises";
 
 import { readReviewProofLevel, reviewProofMatches } from "../skills/software-development/openspec-delivery/scripts/low-touch-policy.mjs";
 
+test("recovery cycle requests cannot extend the packet ceiling", async () => {
+  const { recoveryCard } = await import("../skills/software-development/openspec-delivery/scripts/operator-recovery.mjs");
+  const balances = { minutes: 0, packets: 0, invocationTokens: 0, runTokens: 0, changeTokens: 0,
+    usdMicros: 0, corrections: 0, rounds: 0, reviews: 0 };
+  const held = { phase: "planning", change: "example", stop: "packets", blockers: [], deadline: 900000,
+    limits: { ...balances, packets: 20 }, usage: { ...balances, packets: 20 }, held: {},
+    projection: { ...balances, packets: 1 } };
+  assert.deepEqual(recoveryCard(held, { rounds: 1, reviews: 1, corrections: 1 }, 1000).blockers, ["packets"]);
+  assert.throws(() => recoveryCard(held, { packets: 1 }, 1000), /accounting/);
+});
+
 test("Delivery keeps lifecycle trust separate from execution authority", async () => {
   const file = new URL("../skills/software-development/openspec-delivery/references/delivery-policy.md", import.meta.url);
   const rule = (await readFile(file, "utf8")).split("## Lifecycle guidance")[1].split("\n## ")[0].replace(/\s+/g, " ");

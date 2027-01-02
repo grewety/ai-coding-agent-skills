@@ -371,6 +371,24 @@ remaining minutes, deadline and non-cycle stops before requesting a decision.
 2. Follow the [private recovery protocol](../skills/software-development/openspec-delivery/references/operator-recovery.md).
    Obtain a separate signed single-use assessment and explicit disclosure. Charge
    resources before launch, settle verified usage and retain uncertain charges.
+   Choose `assess-control` only for an independent read-only inspection of
+   existing evidence. The operator signs the commitment to launch zero execution
+   review packets before inspection. Use ordinary `assess` when a packet may be
+   needed. A zero count on ordinary `assess` records actual usage without making
+   that prior commitment. Preserve historical charges on replay.
+
+   Use the same qualified route and full reservation for either form. Omit
+   actions, additions and dispositions from `assess-control`. For controls,
+   the caller sets `entry.verified` to `true` only after confirming that the
+   report shows zero execution review packets. The custody check binds the
+   settlement to the sealed `observation`.
+
+   Journal replay checks `entry.verified === true`, the pending reservation ID,
+   a valid, unused `assessment.evidence` digest and explicit `actual.packets === 0`
+   for controls. Replay does not read the report contents. Retain the hold on
+   missing or conflicting evidence.
+   Charge actual minutes, tokens and applicable USD. Keep packet and cycle
+   ceilings unchanged. A full budget may still block the initial reservation.
 3. Request only the required cycle increments or a disposition for each eligible
    Low. Show the open IDs on the conditional approval card. Local work needs
    separate matching authority. Never report conditional acceptance as clean.

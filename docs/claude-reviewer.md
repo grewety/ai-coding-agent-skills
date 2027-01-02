@@ -62,7 +62,7 @@ Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, h
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.44.4 from the optional `autonomous-orchestration` 1.34.4 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.44.5 from the optional `autonomous-orchestration` 1.34.5 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 A [fourth charter correction](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#one-authorized-successor)
 uses the same qualified reviewer in a fresh session. Retain the private

@@ -232,6 +232,78 @@ test('recovery assessment is independent, charged once and cannot authorize ordi
   assert.equal(settled.assessment, digest(assessment));
 });
 
+test('signed control assessments preserve execution packets across phases', async t => {
+  const { inspectRecovery, reviewRecovery } = await import(recoveryModule);
+  const { request, decision, route, assessment, digest } = recoveryFixture(t);
+  const { held } = request;
+  held.usage = { ...held.usage, packets: 11, reviews: 11 };
+  const actual = { ...held.projection, packets: 0, minutes: 1, runTokens: 100, changeTokens: 100, usdMicros: 10 };
+  const commit = event => {
+    const state = applyRecovery(request, event);
+    request.previous = state.head;
+    return state;
+  };
+  for (let i = 0; i < 9; i++) {
+    const id = 'control-' + i;
+    const reserved = commit(decision('assess-control', id, { route: { ...route, session: id } }));
+    assert.equal(reserved.held.packets, 1);
+    assert.equal(reserved.pending, id);
+    const state = commit({ kind: 'settle', reservation: id, previous: request.previous, actual,
+      verified: true, assessment: { ...assessment, evidence: digest(id) } });
+    assert.equal(state.held.packets, 0);
+    assert.equal(state.held.invocationTokens, 0);
+    assert.equal(state.usage.packets, 11);
+  }
+  const replay = inspectRecovery(request);
+  assert.deepEqual(replay.usage, { ...held.usage, minutes: 54, runTokens: 4900, changeTokens: 8900, usdMicros: 1000090 });
+  assert.equal(replay.active.length, 0);
+  const base = { maxReviews: 12, budget: { maxRounds: 4, maxPackets: 20 } };
+  for (const phase of ['planning', 'execution', 'finish']) {
+    const effective = reviewRecovery(request, { change, phase }, base, inputs, true);
+    assert.equal(effective.budget.maxPackets - held.usage.packets - effective.assessmentCharges.packets, 9);
+    assert.equal(effective.assessmentCharges.changeTokens, 900);
+    assert.equal(effective.budget.maxRounds, 4);
+  }
+  assert.throws(() => commit(decision('cycles', 'expand', { assessment: replay.assessment,
+    actions: ['review'], additions: { packets: 1 } })), /accounting|increment/);
+});
+
+test('control intent is signed and only fresh verified zero usage releases the hold', async t => {
+  const { inspectRecovery } = await import(recoveryModule);
+  const { request, decision, route, assessment, digest } = recoveryFixture(t);
+  const control = fields => decision('assess-control', 'control', { route, ...fields });
+  const tampered = decision('assess', 'control', { route });
+  tampered.grant.kind = 'assess-control';
+  assert.throws(() => applyRecovery(request, tampered), /signature/);
+  for (const fields of [{ route: { ...route, family: 'family-a' } }, { actions: ['review'] },
+    { additions: { packets: 1 } }, { disposition: {} }]) {
+    assert.throws(() => applyRecovery(request, control(fields)), /independent|control/);
+  }
+  request.previous = applyRecovery(request, control()).head;
+  const actual = { ...request.held.projection, packets: 0, runTokens: 100, changeTokens: 100 };
+  const settle = fields => applyRecovery(request, { kind: 'settle', previous: request.previous,
+    reservation: 'control', verified: true, actual, assessment, ...fields });
+  const missing = { ...actual };
+  delete missing.packets;
+  for (const fields of [{ reservation: 'wrong' }, { verified: false }, { assessment: {} },
+    { actual: missing }, ...[1, 0.1, '0', null].map(packets => ({ actual: { ...actual, packets } }))]) {
+    assert.throws(() => settle(fields), /reservation|settlement|evidence|accounting|packets/);
+  }
+  assert.equal(inspectRecovery(request).held.packets, 1);
+  request.previous = settle().head;
+  const next = { ...route, session: 'next' };
+  assert.throws(() => applyRecovery(request, control({ route: next })), /replayed/);
+  request.previous = applyRecovery(request, decision('assess-control', 'next', { route: next })).head;
+  assert.throws(() => settle({ reservation: 'next' }), /reused/);
+  assert.equal(inspectRecovery(request).pending, 'next');
+  const fresh = { ...assessment, evidence: digest('new report') };
+  request.previous = settle({ reservation: 'next', assessment: fresh }).head;
+  request.previous = applyRecovery(request, decision('assess', 'legacy', { route: { ...route, session: 'legacy' } })).head;
+  const legacy = settle({ reservation: 'legacy', assessment: { ...assessment, evidence: digest('legacy') } });
+  assert.equal(legacy.assessor.kind, 'assess');
+  assert.equal(legacy.usage.packets, request.held.usage.packets);
+});
+
 async function assessed(t, setup = () => {}) {
   const api = await import(recoveryModule);
   const fixture = recoveryFixture(t);
@@ -1645,17 +1717,27 @@ test('recovery shared 12/12 planning to execution to finish uses fresh signed au
     const context = { repo, target: initial, change, recordsRoot, operatorRecovery: request };
     const card = () => recoveryBoundary('recovery', context);
     assert.equal(card().counters.runTokens.used, 4100);
+    const control = journal.decision('assess-control', 'inspect', { spend: card().spend,
+      route: { ...journal.route, session: 'control-inspector' } });
+    request.previous = recoveryBoundary('record-recovery', { ...context, event: control }).head;
+    const settlement = { kind: 'settle', reservation: 'inspect', previous: request.previous, verified: true,
+      assessment: { ...journal.assessment, evidence: journal.digest('no review launched') },
+      actual: { ...request.held.projection, packets: 0, runTokens: 50, changeTokens: 50 } };
+    const record = observation => recoveryBoundary('record-recovery', { ...context, event: settlement, observation });
+    assert.throws(() => record(journal.pin('wrong', { ...settlement, verified: false })), /observation/);
+    request.previous = record(journal.pin('verified', settlement)).head;
+    assert.equal(card().counters.packets.used, 2);
     journal.advance();
-    assert.equal(card().counters.runTokens.used, 100);
+    assert.equal(card().counters.runTokens.used, 150);
     await journal.reserve(await journal.admit(initial, 'review'));
     const review = card();
-    assert.equal(review.counters.runTokens.used, 4100);
+    assert.equal(review.counters.runTokens.used, 4150);
     const event = journal.decision('advance', 'to-finish', { phase: 'review', nextPhase: 'finish',
       candidate: initial, inputs: frozen, mode: 'goal-first', correctionsUsed: 2, cumulativeUsed: 8, spend: review.spend });
     request.previous = recoveryBoundary('record-recovery', { ...context, event }).head;
     const finish = card();
-    assert.equal(finish.counters.runTokens.used, 100);
-    assert.equal(finish.counters.changeTokens.used, 8100);
+    assert.equal(finish.counters.runTokens.used, 150);
+    assert.equal(finish.counters.changeTokens.used, 8150);
     assert.equal(finish.counters.reviews.used, 2);
     assert.equal(finish.counters.packets.used, 3);
     const state = journal.inspectRecovery(request);
