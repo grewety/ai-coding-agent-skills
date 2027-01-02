@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
@@ -1195,7 +1195,7 @@ test("archive accepts a lifecycle dependency link and rejects unrelated files", 
     fs.closeSync(fd);
   }
   assert.deepEqual(JSON.parse(fs.readFileSync(report, "utf8")), {
-    ok: true, changeIds: ["fixture"], repaired: [], skippedOpenSpecCli: true,
+    ok: true, changeIds: ["fixture"], repaired: [], skippedOpenSpecCli: true, warnings: [],
   });
   fs.writeFileSync(path.join(worktree, "unrelated.txt"), "outside");
   await assert.rejects(archive, /Change outside openspec\/: unrelated\.txt/);
@@ -1228,10 +1228,64 @@ test("archive rejects out-of-scope Git paths before and after the archive runner
 test("archive refuses oversized promoted specs before rewriting them", async t => {
   const { repo } = fixture(t);
   const { archiveChanges } = await import("../scripts/archive-change.mjs");
-  const original = "# Oversized\n\n" + "é".repeat(22500);
+  const original = "# Oversized\n\n" + "é".repeat(50001);
   const file = spec(repo, "oversized", original);
-  await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /45000 bytes/);
+  await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /100000 bytes/);
   assert.equal(fs.readFileSync(file, "utf8"), original);
+});
+
+test("archive measures raw UTF-8 boundaries and rejects metadata growth before writing", async t => {
+  const { archiveChanges } = await import("../scripts/archive-change.mjs");
+  const { repo } = fixture(t);
+  const valid = (capability, size) => {
+    const prefix = metadata(capability) + "# Existing Specification\n\n## Purpose\n\nKeep this fixture.\n\n" + requirements;
+    return prefix + " ".repeat(size - Buffer.byteLength(prefix, "utf8"));
+  };
+  const warningFile = spec(repo, "warning-boundary", valid("warning-boundary", 45_000));
+  const maximumFile = spec(repo, "maximum-boundary", valid("maximum-boundary", 100_000));
+  const text = spawnSync(process.execPath, [archiveCli, "--repo", repo, "--change-id", "fixture",
+    "--skip-openspec-cli"], { encoding: "utf8" });
+  assert.equal(text.status, 0, text.stderr);
+  const warnings = text.stderr.trim().split("\n");
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings.some(line => line.includes("warning-boundary/spec.md: 45000 UTF-8 bytes")));
+  assert.ok(warnings.some(line => line.includes("maximum-boundary/spec.md: 100000 UTF-8 bytes")));
+  assert.equal(fs.statSync(warningFile).size, 45_000);
+  assert.equal(fs.statSync(maximumFile).size, 100_000);
+
+  const overflow = "# Missing Metadata\n\n" + "x".repeat(99_980);
+  const overflowFile = spec(repo, "metadata-overflow", overflow);
+  await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /100000 bytes with metadata/);
+  assert.equal(fs.readFileSync(overflowFile, "utf8"), overflow);
+});
+
+test("archive reports UTF-8 spec headroom only after validation and keeps JSON stderr clean", t => {
+  const { repo } = fixture(t);
+  const file = spec(repo, "promoted", "# Promoted Specification\n\n" + "é".repeat(23001));
+  const json = spawnSync(process.execPath, [archiveCli, "--repo", repo, "--change-id", "fixture",
+    "--skip-openspec-cli", "--json"], { encoding: "utf8" });
+  assert.equal(json.status, 0, json.stderr);
+  assert.equal(json.stderr, "");
+  const report = JSON.parse(json.stdout);
+  assert.equal(report.warnings.length, 1);
+  assert.equal(report.warnings[0].spec, "openspec/specs/promoted/spec.md");
+  assert.ok(report.warnings[0].bytes >= 45000 && report.warnings[0].bytes < 100000);
+
+  const { repo: invalidRepo } = fixture(t);
+  const invalid = spec(invalidRepo, "mismatch", metadata("different") + "# Existing\n\n" + "x".repeat(45000));
+  git(invalidRepo, "add", "openspec");
+  commit(invalidRepo);
+  fs.appendFileSync(invalid, "\nTouched after the base commit.\n");
+  const failed = spawnSync(process.execPath, [archiveCli, "--repo", invalidRepo, "--change-id", "fixture",
+    "--skip-openspec-cli", "--json"], { encoding: "utf8" });
+  assert.equal(failed.status, 1);
+  assert.equal(failed.stdout, "");
+  const failure = JSON.parse(failed.stderr);
+  assert.deepEqual(Object.keys(failure).sort(), ["error", "ok"]);
+  assert.equal(failure.ok, false);
+  assert.match(failure.error, /metadata|capability/iu);
+  assert.ok(fs.existsSync(invalid));
+  assert.ok(fs.readFileSync(file, "utf8").includes("é"));
 });
 
 function boundFixture(t) {

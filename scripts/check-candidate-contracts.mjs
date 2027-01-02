@@ -34,7 +34,7 @@ export function filesBelow(directory, prefix = "") {
 }
 
 export function packageFileMaximum(name) {
-  return limits.expandedPackages.includes(name) ? limits.packageFileMax : limits.defaultPackageFileMax;
+  return limits.packageFileMax;
 }
 
 // macOS /usr/bin/python3 can be 3.9. realpath gained the strict keyword in 3.10.
@@ -149,22 +149,32 @@ export function adviseScriptLength(name, source, warn) {
   }
 }
 
-export function checkByteCaps(repo, report, read, packagesInspected = false) {
+export async function checkByteCaps(repo, report, read, packagesInspected = false, readScript = async name => read(repo, name, null)) {
   const { fail, warn } = report;
   checkInstructions(repo, report, read);
   const directories = [
-    ["scripts", /^[^/]+\.mjs$/, Infinity, limits.defaultScriptWarnBytes],
+    ["scripts", /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i, limits.scriptMaxBytes, limits.scriptWarnBytes],
     ["openspec/specs", /\/spec\.md$/, limits.specMaxBytes, limits.specWarnBytes],
   ];
   // Standalone byte checks still cover scripts when package discovery is unavailable.
   const skills = path.join(repo, "skills");
-  if (!packagesInspected && lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) {
-    const categories = readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory());
-    for (const category of categories.map(entry => entry.name).sort()) {
-      for (const name of limits.expandedPackages) {
-        const directory = `skills/${category}/${name}`;
-        if (!lstatSync(path.join(repo, directory), { throwIfNoEntry: false })?.isDirectory()) continue;
-        directories.push([directory + "/scripts", /./, limits.scriptMaxBytes, limits.scriptWarnBytes]);
+  if (lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const file of filesBelow(skills).filter(file => /(?:^|\/)scripts\/.+\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(file) &&
+      /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(file))) {
+      const name = `skills/${file}`;
+      const info = lstatSync(path.join(repo, name));
+      if (!info.isFile()) { fail(`${name}: expected a regular script file`); continue; }
+      const size = info.size;
+      if (!packagesInspected) {
+        if (size > limits.scriptMaxBytes) fail(`${name}: ${size}/${limits.scriptMaxBytes} bytes`);
+        else if (size >= limits.scriptWarnBytes) warn(`${name}: ${size} bytes (headroom warning at ${limits.scriptWarnBytes})`);
+      }
+      let bytes;
+      try { bytes = await readScript(name); } catch { fail(`${name}: unable to read script`); continue; }
+      if (bytes === null || bytes === undefined) { fail(`${name}: unable to read script`); continue; }
+      const lines = physicalLines(bytes.toString("utf8"));
+      if (lines > limits.scriptMaxLines) {
+        warn(`${name}: ${lines} lines (advisory threshold ${limits.scriptMaxLines}). Consider a split by domain.`);
       }
     }
   }
@@ -175,9 +185,20 @@ export function checkByteCaps(repo, report, read, packagesInspected = false) {
     if (!entry?.isDirectory()) throw new Error("Expected a repository directory: " + directory);
     for (const file of filesBelow(root).filter(file => pattern.test(file))) {
       const name = `${directory}/${file}`;
-      const size = lstatSync(path.join(repo, name)).size;
-      if (size > maximum) fail(`${name}: ${size}/${maximum} bytes`);
+      const info = lstatSync(path.join(repo, name));
+      if (!info.isFile()) { fail(`${name}: expected a regular file`); continue; }
+      const size = info.size;
+      if (maximum !== Infinity && size > maximum) fail(`${name}: ${size}/${maximum} bytes`);
       else if (size >= headroom) warn(`${name}: ${size} bytes (headroom warning at ${headroom})`);
+      if (directory === "scripts") {
+        let bytes;
+        try { bytes = await readScript(name); } catch { fail(`${name}: unable to read script`); continue; }
+        if (bytes === null || bytes === undefined) { fail(`${name}: unable to read script`); continue; }
+        const lines = physicalLines(bytes.toString("utf8"));
+        if (lines > limits.scriptMaxLines) {
+          warn(`${name}: ${lines} lines (advisory threshold ${limits.scriptMaxLines}). Consider a split by domain.`);
+        }
+      }
     }
   }
 }
@@ -200,7 +221,7 @@ export function checkArchiveProjection(repo, { record, fail, warn }, read) {
       return false;
     }
     if (projectedBytes >= limits.specWarnBytes) {
-      warn(message + " (" + limits.specWarnBytes.toLocaleString("en-US") + "-byte headroom threshold)");
+      warn(message + " (" + limits.specWarnBytes.toLocaleString("en-US") + "-byte headroom threshold; consider splitting the capability by domain)");
     }
     return true;
   };

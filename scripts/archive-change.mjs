@@ -3,7 +3,7 @@ import limits from "./limits.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, constants, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync,
+  closeSync, constants, lstatSync, openSync, readdirSync, realpathSync, renameSync, statSync,
   unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -132,9 +132,10 @@ function replaceFile(repo, file, source, mode) {
   }
 }
 
-function repairPromotedSpecs(repo, head, changes, stringify) {
+async function repairPromotedSpecs(repo, head, changes, stringify, readClosed) {
   const tracked = new Set(git(repo, "ls-tree", "-r", "--name-only", "-z", head, "--", "openspec/specs").split("\0"));
   const repairs = [];
+  const measured = new Map();
   for (const name of new Set(changes)) {
     const spec = specPath.exec(name);
     if (!spec) continue;
@@ -145,15 +146,30 @@ function repairPromotedSpecs(repo, head, changes, stringify) {
     const info = checkedPath(file, { allowMissing: true });
     if (!info) continue; // Removed specs have no postimage.
     if (!info.isFile()) throw new Error(`Expected a spec file: ${name}`);
-    if (info.size > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes`);
-    if (tracked.has(name)) continue;
-    const source = decoder.decode(readFileSync(file));
+    let rawBytes;
+    try { rawBytes = await readClosed(file, specLimit + 1); }
+    catch (error) {
+      if (info.size > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes`, { cause: error });
+      throw error;
+    }
+    const source = decoder.decode(rawBytes);
+    if (rawBytes.length > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes`);
+    if (tracked.has(name)) {
+      measured.set(name, { before: rawBytes.length, after: rawBytes.length });
+      continue;
+    }
     const repaired = promotedSource(source, capability, stringify);
-    if (Buffer.byteLength(repaired) > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes with metadata`);
+    const repairedBytes = Buffer.byteLength(repaired, "utf8");
+    if (repairedBytes > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes with metadata`);
+    measured.set(name, { before: rawBytes.length, after: repairedBytes });
     if (repaired !== source) repairs.push({ name, file, repaired, mode: info.mode });
   }
   for (const { file, repaired, mode } of repairs) replaceFile(repo, file, repaired, mode);
-  return repairs.map(({ name }) => name).sort();
+  const warnings = [...measured].flatMap(([name, sizes]) => {
+    const value = Math.max(sizes.before, sizes.after);
+    return value >= limits.specWarnBytes ? [{ spec: name, bytes: value, threshold: limits.specWarnBytes }] : [];
+  }).sort((a, b) => a.spec.localeCompare(b.spec));
+  return { repaired: repairs.map(({ name }) => name).sort(), warnings };
 }
 
 export async function archiveChanges({
@@ -166,6 +182,7 @@ export async function archiveChanges({
   }
   const repo = checkoutRoot(repoInput);
   const { stringify, validateMetadata } = await loadArchiveDependencies();
+  const { readClosed } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs");
   const openspec = path.join(repo, "openspec");
   const head = git(repo, "rev-parse", "--verify", "HEAD").trimEnd();
   let changes = scopedChanges(repo, head);
@@ -184,11 +201,11 @@ export async function archiveChanges({
       assertArchived(openspec, id);
     }
   }
-  const repaired = repairPromotedSpecs(repo, head, changes, stringify);
+  const { repaired, warnings } = await repairPromotedSpecs(repo, head, changes, stringify, readClosed);
   if (!skipOpenSpecCli) await runOpenSpec(["validate", "--all", "--strict"], repo);
   await validateMetadata({ root: repo, requireIssue: true });
   scopedChanges(repo, head);
-  return { ok: true, changeIds, repaired, skippedOpenSpecCli: skipOpenSpecCli };
+  return { ok: true, changeIds, repaired, skippedOpenSpecCli: skipOpenSpecCli, warnings };
 }
 
 async function main(args) {
@@ -210,6 +227,9 @@ async function main(args) {
   console.log(values.json ? JSON.stringify(result) : result.skippedOpenSpecCli
     ? "Validated the existing OpenSpec diff"
     : `Archived and validated: ${result.changeIds.join(", ")}`);
+  if (!values.json) for (const warning of result.warnings) {
+    console.error(`${warning.spec}: ${warning.bytes} UTF-8 bytes (headroom warning at ${warning.threshold})`);
+  }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

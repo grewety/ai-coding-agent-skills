@@ -51,6 +51,20 @@ test('evaluation retains public helper identities and mechanical companion bound
   assert.throws(() => companionChanges(file, '+new'), /Non-mechanical/);
 });
 
+test('portable delivery status thresholds match repository policy', async () => {
+  const source = readFileSync(new URL('../skills/software-development/openspec-delivery/scripts/delivery-status.mjs', import.meta.url), 'utf8');
+  assert.match(source, /const packageFileMax = 150;/);
+  assert.match(source, /const packageFileWarn = 46;/);
+  assert.match(source, /const coreScriptWarnBytes = 50_000;/);
+  assert.match(source, /const coreScriptMaxBytes = 120_000;/);
+  assert.match(source, /const scriptLineWarn = 900;/);
+  assert.equal(limits.packageFileMax, 150);
+  assert.equal(limits.scriptWarnBytes, 50_000);
+  assert.equal(limits.scriptMaxBytes, 120_000);
+  assert.equal(limits.scriptMaxLines, 900);
+  assert.equal(limits.scriptInspectionMaxBytes, limits.scriptMaxBytes);
+});
+
 test('evaluation binds checkpoint paths, deadlines, proposals and publication to the candidate', () => {
   const identity = subject, records = location('records');
   const seal = { schemaVersion: 1, verified: true, reference: 'seal', identity, keepWorktree: true,
@@ -864,6 +878,24 @@ test('local feasibility measures package and script bounds and refuses bad evide
   const input = { repo: root, feasibility: { manifest, host, maxPackets: 1, maxUsd: 2.5 } };
   const run = () => deliveryFeasibility(input, { env, probe: () => true });
   assert.equal(run().ok, true);
+  const packageRoot = path.join(root, 'skills/software-development/openspec-delivery');
+  mkdirSync(path.join(packageRoot, 'assets'));
+  for (let index = 0; index < 43; index++) writeFileSync(path.join(packageRoot, 'assets', `asset-${index}.txt`), 'x');
+  let packageCheck = run().checks.find(({ id }) => id === 'packages');
+  assert.equal(packageCheck.measurements[0].files, 45);
+  assert.deepEqual(packageCheck.warnings, []);
+  writeFileSync(path.join(packageRoot, 'assets', 'asset-43.txt'), 'x');
+  packageCheck = run().checks.find(({ id }) => id === 'packages');
+  assert.deepEqual(packageCheck.warnings, [{ path: 'skills/software-development/openspec-delivery', files: 46,
+    threshold: 46, kind: 'skill-files', recommendation: 'Consider splitting the skill by domain.' }]);
+  for (let index = 44; index < 148; index++) writeFileSync(path.join(packageRoot, 'assets', `asset-${index}.txt`), 'x');
+  packageCheck = run().checks.find(({ id }) => id === 'packages');
+  assert.equal(packageCheck.measurements[0].files, 150);
+  assert.equal(packageCheck.warnings[0].files, 150);
+  assert.equal(packageCheck.packageFileWarn, limits.packageFileWarn);
+  writeFileSync(path.join(packageRoot, 'assets', 'asset-148.txt'), 'x');
+  assert.equal(run().checks.find(({ id }) => id === 'packages').ok, false);
+  for (let index = 0; index <= 148; index++) rmSync(path.join(packageRoot, 'assets', `asset-${index}.txt`), { force: true });
   assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').costSettlement, 'reported');
   input.feasibility.maxUsd = 2.49;
   assert.equal(run().checks.find((v) => v.id === 'reviewEstimate').ok, false);
@@ -929,9 +961,18 @@ test('local feasibility measures package and script bounds and refuses bad evide
   const scriptsCheck = run().checks.find((v) => v.id === 'scripts');
   assert.equal(scriptsCheck.ok, true);
   assert.equal(scriptsCheck.coreCapBytes, limits.scriptMaxBytes);
-  writeFileSync(fixture, Buffer.alloc(65537));
+  assert.ok(scriptsCheck.warnings.some(row => row.path.endsWith('/x.mjs') && row.bytes === limits.scriptMaxBytes));
+  writeFileSync(script, '\n'.repeat(900));
+  assert.equal(run().checks.find((v) => v.id === 'scripts').warnings.some(row => row.path.endsWith('/x.mjs')), false);
+  writeFileSync(script, '\n'.repeat(901));
+  assert.ok(run().checks.find((v) => v.id === 'scripts').warnings.some(row =>
+    row.path.endsWith('/x.mjs') && row.lines === 901 && row.kind === 'script-lines'));
+  assert.match(run().checks.find((v) => v.id === 'scripts').warnings.find(row => row.kind === 'script-lines').recommendation,
+    /split.*domain/i);
+  writeFileSync(script, Buffer.alloc(limits.scriptMaxBytes));
+  writeFileSync(fixture, Buffer.alloc(limits.scriptMaxBytes + 1));
   assert.match(run().checks.find((v) => v.id === 'scripts').error, /fixture[.]js/);
-  writeFileSync(fixture, Buffer.alloc(65536));
+  writeFileSync(fixture, Buffer.alloc(limits.scriptMaxBytes));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
   writeFileSync(script, Buffer.alloc(limits.scriptMaxBytes + 1));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, false);

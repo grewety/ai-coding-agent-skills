@@ -144,8 +144,11 @@ export function deliveryStatus({ change, policy, identity, candidate, decision, 
 
 const directories = ["assets", "examples", "references", "scripts", "templates"];
 // Installed skills have no repository files. The feasibility tests verify these portable bounds.
-const packageFileMax = 60;
-const coreScriptMaxBytes = 50_000;
+const packageFileMax = 150;
+const packageFileWarn = 46;
+const coreScriptWarnBytes = 50_000;
+const coreScriptMaxBytes = 120_000;
+const scriptLineWarn = 900;
 const packages = ["skills/software-development/openspec-delivery", "skills/autonomous-ai-agents/autonomous-implementation-review"];
 const need = (ok, message) => { if (!ok) throw new Error(message); };
 const relative = (name) => typeof name === "string" && name.length > 0 && !path.isAbsolute(name) &&
@@ -193,23 +196,36 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
     need(path.isAbsolute(root), 'Expected an absolute repository path');
     const result = packages.map((name) => ({ path: name, files: inventory(path.join(root, name)).length, cap: packageFileMax }));
     need(result.every((entry) => entry.files <= entry.cap), `Package file limit exceeded: ${JSON.stringify(result)}`);
-    return { measurements: result };
+    const warnings = result.filter(entry => entry.files >= packageFileWarn).map(({ path, files }) => ({
+      path, files, threshold: packageFileWarn, kind: 'skill-files',
+      recommendation: 'Consider splitting the skill by domain.' }));
+    return { packageFileWarn, measurements: result, warnings };
   });
   add('scripts', () => {
-    const output = execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.mjs', '*.js', '*.py'],
+    const output = execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+      '*.mjs', '*.cjs', '*.js', '*.mts', '*.cts', '*.ts', '*.tsx', '*.jsx', '*.py', '*.sh', '*.ps1', '*.rb', '*.cmd', '*.bat'],
       { env: gitEnvironment(env), maxBuffer: 16 * 1024 * 1024 });
     const names = [...new Set(output.toString('utf8').split('\0').filter(Boolean))];
-    let count = 0; const oversized = [];
+    let count = 0; const oversized = []; const warnings = [];
     for (const name of names) {
       need(relative(name), 'Unsafe script path');
       const file = path.join(root, name); let stat;
       try { stat = lstatSync(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
       need(stat.isFile(), `Non-regular script: ${name}`); count++;
-      const cap = packages.some((pkg) => name.startsWith(pkg + "/scripts/")) ? coreScriptMaxBytes : 65536;
+      const cap = coreScriptMaxBytes;
       if (stat.size > cap) oversized.push({ path: name, bytes: stat.size, cap });
+      else if (stat.size >= coreScriptWarnBytes) warnings.push({ path: name, bytes: stat.size, threshold: coreScriptWarnBytes,
+        kind: 'script-bytes', recommendation: 'Consider splitting the script by domain.' });
+      if (/\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(name)) {
+        const source = readFileSync(file, 'utf8');
+        const lines = source ? source.split(/\r\n?|\n/).length - Number(/[\r\n]$/.test(source)) : 0;
+        if (lines > scriptLineWarn) warnings.push({ path: name, lines, threshold: scriptLineWarn, kind: 'script-lines',
+          recommendation: 'Consider splitting the script by domain.' });
+      }
     }
     need(count > 0 && oversized.length === 0, `Script byte limit exceeded or no scripts: ${JSON.stringify(oversized)}`);
-    return { count, capBytes: 65536, coreCapBytes: coreScriptMaxBytes, oversized };
+    return { count, capBytes: coreScriptMaxBytes, coreCapBytes: coreScriptMaxBytes,
+      warningBytes: coreScriptWarnBytes, scriptLineWarn, warnings, oversized };
   });
   add('reviewEstimate', () => {
     const manifest = pinned(options?.manifest); const host = pinned(options?.host);

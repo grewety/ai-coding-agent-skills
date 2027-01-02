@@ -17,7 +17,10 @@ import { readRecentRecaps } from "./wiki-wave-recap.mjs";
 
 const day = 86_400_000;
 const limitBytes = 1024 * 1024;
-const defaultHeadroom = { "skill-files": 46, "script-bytes": 49_500, "spec-bytes": 38_250, "pitfalls-count": 13 };
+const defaultHeadroom = { "skill-files": 46, "script-bytes": 50_000, "spec-bytes": 45_000,
+  "skill-md-bytes": 20_400, "skill-md-lines": 500, "pitfalls-count": 13 };
+const defaultHeadroomMaxima = { "skill-files": 150, "script-bytes": 120_000, "spec-bytes": 100_000,
+  "skill-md-bytes": 24_000, "skill-md-lines": 500 };
 export const vaultWriteNextAction = "Review and commit the vault changes before the next heartbeat, or run write commands in a linked vault worktree to keep the primary checkout clean.";
 const operationalFriction = ["receipt_retry", "cli_error", "schema_error", "shell_startup_race",
   "headroom_near_miss", "overlap_collision"];
@@ -124,12 +127,19 @@ const limitsPath = "scripts/limits.json";
 const reviewerPackage = "autonomous-implementation-review";
 const packagePath = /^(skills\/(?:[^/]+\/)*?[^/]+)\/(SKILL\.md|(?:scripts|references|assets|templates|examples)\/.+)$/;
 const specPath = /^openspec\/specs\/.+\/spec\.md$/;
-const rootScriptPath = /^scripts\/[^/]+\.mjs$/;
+const rootScriptPath = /^scripts\/[^/]+\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
+const legacyLimitKeys = ["expandedPackages", "defaultPackageFileMax", "defaultScriptWarnBytes", "defaultScriptMaxBytes",
+  "reviewerSkillMaxChars", "reviewerSkillWarnChars", "reviewerDistributionMaxChars"];
+const liveLimitKeys = new Set(["ciBlacksmithJobMaxSeconds", "ciBlacksmithWallWarnMs", "ciBlacksmithWallMaxMs",
+  "agentsRootMaxBytes", "agentsRootTargetBytes", "agentsChainMaxBytes", "agentsChainWarnBytes",
+  "agentsSiblingMaxBytes", "skillMdMaxBytes", "skillMdWarnBytes", "skillMdMaxLines", "specMaxBytes",
+  "specWarnBytes", "scriptMaxBytes", "scriptMaxLines", "scriptWarnBytes", "scriptInspectionMaxBytes",
+  "cleanupScanThresholdMs", "packageFileMax", "packageFileWarn", "readmeWarnBytes", "readmeMaxBytes",
+  "readmeMaxLines"]);
 const limitsPairs = [
-  ["packageFileWarn", "packageFileMax"], ["packageFileWarn", "defaultPackageFileMax"],
-  ["scriptWarnBytes", "scriptMaxBytes"], ["defaultScriptWarnBytes", "defaultScriptMaxBytes"],
+  ["packageFileWarn", "packageFileMax"], ["scriptWarnBytes", "scriptMaxBytes"],
   ["skillMdWarnBytes", "skillMdMaxBytes"], ["skillMdMaxLines", "skillMdMaxLines"],
-  ["reviewerSkillWarnChars", "reviewerSkillMaxChars"], ["specWarnBytes", "specMaxBytes"],
+  ["specWarnBytes", "specMaxBytes"],
 ];
 const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const byText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -145,10 +155,24 @@ function headroomOverrides(overrides) {
 function readLimits(bytes) {
   const limits = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
+      legacyLimitKeys.some(key => Object.hasOwn(limits, key)) ||
+      Object.keys(limits).some(key => !liveLimitKeys.has(key)) ||
       limitsPairs.some(([warn, max]) => !positiveInt(limits[warn]) || !positiveInt(limits[max]) || limits[warn] > limits[max]) ||
-      !Array.isArray(limits.expandedPackages) ||
-      limits.expandedPackages.some(name => typeof name !== "string" || !slugPattern.test(name)) ||
-      new Set(limits.expandedPackages).size !== limits.expandedPackages.length) throw new Error("Invalid headroom policy");
+      !positiveInt(limits.scriptMaxLines) || limits.scriptInspectionMaxBytes !== limits.scriptMaxBytes) throw new Error("Invalid headroom policy");
+  return limits;
+}
+
+function readHistoricalLimits(bytes) {
+  const limits = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (!limits || typeof limits !== "object" || Array.isArray(limits)) throw new Error("Invalid historical policy");
+  const legacy = legacyLimitKeys.some(key => Object.hasOwn(limits, key));
+  if (legacy && (!Array.isArray(limits.expandedPackages) || limits.expandedPackages.some(name => typeof name !== "string") ||
+      [["packageFileWarn", "packageFileMax"], ["packageFileWarn", "defaultPackageFileMax"],
+        ["scriptWarnBytes", "scriptMaxBytes"], ["defaultScriptWarnBytes", "defaultScriptMaxBytes"],
+        ["skillMdWarnBytes", "skillMdMaxBytes"], ["skillMdMaxLines", "skillMdMaxLines"],
+        ["specWarnBytes", "specMaxBytes"]].some(([warn, max]) => !positiveInt(limits[warn]) ||
+          !positiveInt(limits[max]) || limits[warn] > limits[max]))) throw new Error("Invalid historical policy");
+  if (!legacy) readLimits(bytes);
   return limits;
 }
 
@@ -167,19 +191,22 @@ function checkoutHeadroomPolicy(root) {
 
 function thresholdKeys(kind, key, limits) {
   const skill = packagePath.exec(kind === "skill-files" ? key + "/SKILL.md" : key);
-  const expanded = skill && limits?.expandedPackages.includes(path.posix.basename(skill[1]));
   const skillDocument = skill?.[2] === "SKILL.md";
   const reviewer = skill && path.posix.basename(skill[1]) === reviewerPackage;
+  const legacy = legacyLimitKeys.some(key => Object.hasOwn(limits ?? {}, key));
+  const expanded = legacy && skill && limits.expandedPackages?.includes(path.posix.basename(skill[1]));
   switch (kind) {
-    case "skill-files": return skill && limitsPairs[expanded ? 0 : 1];
+    case "skill-files": return skill && (legacy ? expanded ? ["packageFileWarn", "packageFileMax"] :
+      ["packageFileWarn", "defaultPackageFileMax"] : limitsPairs[0]);
     case "script-bytes":
-      if (rootScriptPath.test(key)) return ["defaultScriptWarnBytes", null];
-      return skill?.[2].startsWith("scripts/") && (expanded || key.endsWith(".mjs")) && limitsPairs[expanded ? 2 : 3];
-    case "skill-md-bytes": return skillDocument && limitsPairs[4];
-    case "skill-md-lines": return skillDocument && limitsPairs[5];
-    case "reviewer-chars":
-      return reviewer && (skillDocument || skill[2] === "references/terminal-adapters.md#herdr") && limitsPairs[6];
-    case "spec-bytes": return specPath.test(key) && limitsPairs[7];
+      if (rootScriptPath.test(key)) return legacy ? key.endsWith(".mjs") && ["defaultScriptWarnBytes", "defaultScriptMaxBytes"] : limitsPairs[1];
+      return skill?.[2].startsWith("scripts/") && /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(key) &&
+        (legacy ? expanded || key.endsWith(".mjs") ? ["scriptWarnBytes", "scriptMaxBytes"] : null : limitsPairs[1]);
+    case "skill-md-bytes": return skillDocument && (legacy ? ["skillMdWarnBytes", "skillMdMaxBytes"] : limitsPairs[2]);
+    case "skill-md-lines": return skillDocument && (legacy ? ["skillMdMaxLines", "skillMdMaxLines"] : limitsPairs[3]);
+    case "reviewer-chars": return reviewer && (skillDocument || skill[2] === "references/terminal-adapters.md#herdr") &&
+      legacy && ["reviewerSkillWarnChars", "reviewerSkillMaxChars"];
+    case "spec-bytes": return specPath.test(key) && (legacy ? ["specWarnBytes", "specMaxBytes"] : limitsPairs[4]);
     case "pitfalls-count": return key === pitfallsPath && [null, null];
     default: return null;
   }
@@ -192,7 +219,7 @@ function classifyHeadroom(policy, overrides, { kind, key, value }) {
   const override = Object.hasOwn(overrides, kind);
   const defaults = policy.source === "defaults" || kind === "pitfalls-count";
   const warning = override ? overrides[kind] : defaults ? defaultHeadroom[kind] : policy.limits?.[warningKey];
-  const maximum = policy.limits?.[maximumKey] ?? null;
+  const maximum = policy.source === "defaults" ? defaultHeadroomMaxima[kind] ?? null : policy.limits?.[maximumKey] ?? null;
   if (warning === undefined) return null;
   return { warning, maximum, source: override ? "override" : defaults ? "defaults" : policy.source,
     severity: maximum !== null && value > maximum ? "over-limit" : value >= warning ? "warning" : "clear" };
@@ -240,10 +267,8 @@ function headroomSignals(root, overrides, storeRoot) {
     if (inPackage) packages.set(skill[1], packages.get(skill[1]) + 1);
     const script = rootScriptPath.test(relative) || inPackage && thresholdKeys("script-bytes", relative, policy.limits);
     const spec = !storeRoot && specPath.test(relative);
-    const doc = policy.limits && inPackage && skill[2] === "SKILL.md";
-    const adapters = policy.limits && inPackage && path.posix.basename(skill[1]) === reviewerPackage &&
-      skill[2] === "references/terminal-adapters.md";
-    if (!script && !spec && !doc && !adapters && relative !== pitfallsPath) continue;
+    const doc = inPackage && skill[2] === "SKILL.md";
+    if (!script && !spec && !doc && relative !== pitfallsPath) continue;
     if (relative.includes("\\")) throw new Error("Invalid tracked path");
     const file = safeVaultPath(root, relative);
     const stat = lstatSync(file);
@@ -255,19 +280,12 @@ function headroomSignals(root, overrides, storeRoot) {
       const text = readBoundedRegular(file, limitBytes).toString("utf8");
       crossing("skill-md-bytes", relative, stat.size);
       crossing("skill-md-lines", relative, text.split(/\r\n?|\n/).length - Number(!text || /[\r\n]$/.test(text)));
-      if (path.posix.basename(skill[1]) === reviewerPackage) crossing("reviewer-chars", relative, text.length);
-    }
-    if (adapters) {
-      const text = readBoundedRegular(file, limitBytes).toString("utf8");
-      const herdr = /<a id="herdr"><\/a>([\s\S]*?)<a id="openspec"><\/a>/.exec(text);
-      if (!herdr) throw new Error("Missing bounded Herdr section");
-      crossing("reviewer-chars", relative + "#herdr", herdr[1].length);
     }
   }
   for (const [skill, count] of packages) crossing("skill-files", skill, count);
   const { source, sha256 } = policy;
   return { signals, status: { source, ...(sha256 && { sha256 }),
-    ...(source === "defaults" && { defaults: defaultHeadroom }),
+    ...(source === "defaults" && { defaults: defaultHeadroom, defaultMaxima: defaultHeadroomMaxima }),
     ...(Object.keys(overrides).length && { overrides }) } };
 }
 
@@ -347,7 +365,7 @@ export function auditCandidateHeadroom(record, read) {
     if (!sameIdentity(content) || !sameIdentity(capture) || capture.policy_sha256 !== content.policy?.sha256) {
       throw new Error("Candidate headroom identity mismatch");
     }
-    const policy = { source: "repository", limits: readLimits(pinnedBytes(content.policy, read)) };
+    const policy = { source: "repository", limits: readHistoricalLimits(pinnedBytes(content.policy, read)) };
     const overrides = headroomOverrides(capture.headroom_thresholds ?? {});
     const report = JSON.parse(pinnedBytes(capture.report, read));
     if (typeof report?.ok !== "boolean" || !Array.isArray(report.checks) || !Array.isArray(capture.measurements) ||
@@ -369,11 +387,14 @@ export function auditCandidateHeadroom(record, read) {
       observeGateRow(report, row, pin.change_id, policy);
       return { kind, key, value, unit, ...(projected && { projected }), ...result };
     }).sort((a, b) => byText(a.kind, b.kind) || byText(a.key, b.key) || Number(!!a.projected) - Number(!!b.projected));
+    const requiredKinds = ["skill-files", "script-bytes", "spec-bytes", "skill-md-bytes", "skill-md-lines"];
+    const coverage = { required: requiredKinds, observed: requiredKinds.filter(kind => observations.some(row => row.kind === kind)) };
+    coverage.complete = coverage.observed.length === coverage.required.length;
     return { status: "measured", change_id: pin.change_id, candidate: pin.candidate,
       evidence: { source: pin.source, sha256: pin.sha256,
         candidate_check: { source: content.candidate_check.source, sha256: content.candidate_check.sha256 },
         policy: { source: content.policy.source, sha256: content.policy.sha256 } },
-      measurements: observations };
+      coverage, measurements: observations };
   } catch {
     return { status: "unavailable", reason: "unverified" };
   }

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureTest as test } from "./test-shards.mjs";
-import { parseVerdict, refreshHostOAuth, runReview } from "../scripts/run-readonly-review.mjs";
+import { buildPreDigest, parseVerdict, refreshHostOAuth, runReview } from "../scripts/run-readonly-review.mjs";
 import { worktreeReviewAdapter }
   from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-direct-adapters.mjs";
 import { resolveInstalledExecutable }
@@ -127,7 +127,7 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     await inventory.put("skills/AGENTS.md", "Parent");
     await inventory.put("skills/demo/example/CLAUDE.md", "x".repeat(513));
     await inventory.put("skills/demo/example/GEMINI.md", "Contributor guide\n");
-    for (const [name, maximum] of [["openspec-delivery", limits.packageFileMax], ["openspec-next", limits.defaultPackageFileMax]]) {
+    for (const [name, maximum] of [["openspec-delivery", limits.packageFileMax], ["openspec-next", limits.packageFileMax]]) {
       const directory = `skills/demo/${name}`;
       await inventory.put(`${directory}/SKILL.md`, skill.replace("example", name));
       // SKILL.md is the first file.
@@ -201,7 +201,9 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
   assert.match(preDigest.stat, /scripts\/check\.mjs/);
   assert.equal(preDigest.changedFiles.length, 6);
   assert.deepEqual(preDigest.skills, [{ path: "skills/demo/example", version: "1.2.3", fileCount: 2,
-    withinFileLimit: true, skillMdCharacters: [...skill].length, skillMdLines: skill.trimEnd().split("\n").length }]);
+    withinFileLimit: true, skillMdCharacters: [...skill].length, skillMdBytes: Buffer.byteLength(skill),
+    skillMdLines: skill.trimEnd().split("\n").length, skillMdMaxBytes: limits.skillMdMaxBytes,
+    skillMdMaxLines: limits.skillMdMaxLines, skillMdStatus: "clear", skillMdWarnings: [] }]);
   assert.deepEqual(preDigest.marketplace, [{ name: "test-bundle", version: "2.0.0",
     skills: [{ path: "skills/demo/example", version: "1.2.3" }] }]);
   assert.deepEqual(preDigest.changedScriptSizes, [{ path: "scripts/check.mjs", bytes: 27 }]);
@@ -234,6 +236,23 @@ test("dry run pins exact revisions and prepares deterministic committed inventor
     await writeFile(checkFile, invalid);
     await assert.rejects(runReview([...dryArgs, "--allow-dirty"], failLaunch), /Invalid or duplicate JSON fields/);
   }
+  await t.test("pre-digest records over-limit skills and broad changed scripts without throwing", async t => {
+    const { repo, put, git, base } = await fixture(t);
+    await put("skills/demo/example/SKILL.md", "x".repeat(limits.skillMdMaxBytes + 1));
+    await put("scripts/notes.data", "x".repeat(limits.scriptMaxBytes + 1));
+    await put("scripts/oversize.mjs", "x".repeat(limits.scriptMaxBytes + 1));
+    git("add", ".");
+    git("commit", "-qm", "Over-limit fixture");
+    const head = git("rev-parse", "HEAD");
+    const read = (...args) => execFileSync("git", args, { cwd: repo });
+    const digest = buildPreDigest(read, { base, head });
+    const skillResult = digest.skills.find(row => row.path === "skills/demo/example");
+    assert.equal(skillResult.skillMdStatus, "over-limit");
+    assert.equal(digest.scriptSizeChecks.find(row => row.path === "scripts/oversize.mjs").status, "over-limit");
+    assert.ok(digest.changedScriptSizes.some(row => row.path === "scripts/notes.data" && row.bytes === limits.scriptMaxBytes + 1));
+    assert.ok(digest.changedScriptSizes.some(row => row.path === "scripts/oversize.mjs" && row.bytes === limits.scriptMaxBytes + 1));
+    assert.equal(digest.scriptSizeChecks.find(row => row.path === "scripts/oversize.mjs").status, "over-limit");
+  });
 });
 
 async function candidateReportFixture(t) {
