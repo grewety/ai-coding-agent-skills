@@ -1238,3 +1238,11 @@ test("compact approach receipts bind correction and reject mixed or changed inpu
   prepared.files.set("review-context.json", jsonBytes({ correction: { ...correction, reference: "changed" } }));
   assert.throws(() => receiptContext(request, prepared), /Exported correction differs/);
 });
+
+test("ordinary Direct-CLI expectations cannot carry a copied amendment decision", async t => {
+  const { directFixture } = await import("./review-direct-fixture.mjs");
+  const { loadDirectInputs } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-candidate.mjs");
+  const f = await directFixture(t, "ok", { mode: "approach" });
+  await writeFile(f.file("expect.json"), jsonBytes({ ...f.expect, amendmentAdmission: { verified: true } }));
+  await assert.rejects(loadDirectInputs(f.file("request.json"), f.file("expect.json")), /Unexpected amendment/);
+});

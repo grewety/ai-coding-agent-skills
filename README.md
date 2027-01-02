@@ -45,7 +45,7 @@ Start with `openspec-development`. See the [host guide](docs/harnesses.md) for s
 
 ## Install with Claude Desktop
 
-Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.34.2 (core 0.44.2) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
+Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.34.3 (core 0.44.3) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
 
 Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html). Check the new chat picker and verify shell access separately. See [Claude installation](docs/claude-installation.md) for plan limits, account sync and [Anthropic's plugin instructions](https://claude.com/docs/plugins/overview).
 
@@ -59,6 +59,8 @@ After the [60-second check](#environment-setup), try the [delivery workflow](doc
 4. **Archive.** Stop at local readiness unless you authorize publication. Under this policy, `/openspec-delivery finish FULL_NAME` separately authorizes protected publication, integration checks and closure. Verify the integrated link, promoted spec, archived change and receipt.
 
 See [host-specific requests](docs/standalone-orchestration.md) for Codex and marketplace spellings. Examples grant no authority.
+
+After three charter corrections, stop. A Supervisor can submit [one exact amendment](skills/software-development/openspec-delivery/references/delivery-policy.md#one-charter-amendment) only under verified integrated policy and separate operator authority. Changed plans require fresh review and approval.
 
 ## Choose a Skill / Bundle
 
@@ -76,7 +78,7 @@ For [two-stage review](docs/openspec-review-configuration.md#optional-second-opi
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specs. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.34.1 in `openspec-development` 1.34.1.
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.34.2 in `openspec-development` 1.34.2.
 
 For stalled planning, implementation or review, [inspect the remaining limits](docs/openspec-operator-runbook.md#operator-recovery). A signed cycle increase leaves findings open. Conditional local approval requires verified repair before publication.
 

@@ -62,3 +62,11 @@ test("a recovery request cannot use an unverified correction count or bypass cus
   assert.equal(core.correctionDecision(unsafe).action, "operator-disposition");
   assert.equal(core.correctionDecision({ ...unsafe, cumulativeCycles: null }).action, "operator-disposition");
 });
+
+test("charter amendment cannot extend implementation or authorize refreeze", () => {
+  const value = request();
+  const grant = { ...value.grant, amendment: { schemaVersion: 1, reference: "planning-only" } };
+  for (const extra of [{ authorityBudgetRemaining: 0 }, { groupBudgetRemaining: 0 }, { kind: "planning" }]) {
+    assert.equal(core.correctionDecision({ ...value, grant, ...extra }).action, "operator-disposition");
+  }
+});

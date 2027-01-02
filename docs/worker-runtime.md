@@ -63,9 +63,9 @@ claim and does not deliver the implementation request.
 ## Install and bind
 
 1. Follow the [OpenSpec prerequisites](openspec-installation.md). Install
-   complete delivery 1.34.1 and next 0.11.6 packages from the
-   `openspec-development` 1.34.1 bundle and the separately selected
-   orchestration 0.44.2 package from `autonomous-orchestration` 1.34.2.
+   complete delivery 1.34.2 and next 0.11.6 packages from the
+   `openspec-development` 1.34.2 bundle and the separately selected
+   orchestration 0.44.3 package from `autonomous-orchestration` 1.34.3.
    The delivery verifier recognizes the consolidated inventory and continues to
    verify historical packages against their original pins.
    Windows shell shim discovery uses trusted native Python and a Windows Job Object.
@@ -232,6 +232,11 @@ native phase receiver and Driver checkpoint.
 - Native Windows Core exclusive implementation requires its own live Core and Codex qualification, exact linked worktree, original terminal readback, private request transport and Windows Job settlement. Supervisor transport evidence grants no implementer authority.
 
 ## Orchestration module ownership
+
+The Supervisor authenticates the operator decision and serializes each
+[charter amendment](../skills/software-development/openspec-delivery/references/delivery-policy.md#one-charter-amendment).
+The portable core checks history and the Direct-CLI verifier replays the
+sealed packet. Delivery checks integrated policy and live acceptance.
 
 | Path | Owns |
 | --- | --- |

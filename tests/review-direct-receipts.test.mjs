@@ -225,6 +225,27 @@ test("compact approach receipt survives sealed export and offline replay", async
   const { verified } = await replayFixture(f, "complete");
   assert.equal(verified.approach.action, "freeze-ready");
   assert.equal(verified.approach.record.cumulativeCycles, 0);
+
+  await t.test("amendment transport rejects mixed and incomplete identities before export", async t => {
+    const { request } = await directFixture(t, "ok", { mode: "approach" });
+    const { validateReviewRequest } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs");
+    const { snapshot, policy, worker } = request;
+    const digest = "d".repeat(64);
+    const amendment = { schemaVersion: 1, reference: "operator", parent: policy.parent, target: policy.target,
+      change: worker.identity.change, decisionSha256: digest, predecessorSha256: digest,
+      beforeSha256: digest, successorSha256: digest };
+    Object.assign(snapshot.record, { budget: 3, cumulativeCycles: 3 });
+    snapshot.correction = { verified: true, reference: "strict", beforeInputs: {}, amendedInputs: worker.identity.inputs,
+      strictExitCode: 0, metadataExitCode: 0, amendment };
+    validateReviewRequest(request);
+    for (const mutate of [q => delete q.receiptSchemaVersion, q => q.policy.target = "0".repeat(40),
+      q => q.snapshot.correction.amendment.unused = true, q => delete q.snapshot.correction.amendment.reference,
+      q => q.snapshot.record.budget = 4, q => q.snapshot.record.cumulativeCycles = 4]) {
+      const bad = structuredClone(request);
+      mutate(bad);
+      assert.throws(() => validateReviewRequest(bad));
+    }
+  });
 });
 
 for (const proofLevel of ["whole-file-read", "receipt-only"]) {

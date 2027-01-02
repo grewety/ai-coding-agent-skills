@@ -486,6 +486,21 @@ test('independent grant history permits a later increment only after new evidenc
   assert.throws(() => f.commit(f.decision('amendment', 'unsupported', { assessment: next.assessment, actions: ['review'] })));
 });
 
+test('launch retry on changed inputs respects the charter recovery limit', async () => {
+  const { convergenceDecision } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
+  const currentInputs = { ...inputs, [`openspec/changes/${change}/proposal.md`]: 'e'.repeat(64) };
+  const record = { ...start(), cumulativeCycles: 3, entries: [{ inputs }],
+    recoveryBinding: { head: 'f'.repeat(64), inputs: 'a'.repeat(64), limit: 4 } };
+  const request = { record, currentInputs, launchFailures: 1,
+    priorAttempt: { verified: true, reference: 'attempt', binding, inputs: currentInputs },
+    authority: { reference: 'grant', write: true, validate: true, review: true },
+    preflight: true, repeated: false, contradictory: false, drift: false, validation: 'pass' };
+  assert.equal(convergenceDecision(request).action, 'retry-launch');
+  const exhausted = convergenceDecision({ ...request, record: { ...record, cumulativeCycles: 4 } });
+  assert.equal(exhausted.action, 'stop');
+  assert.equal(exhausted.reason, 'Correction budget exhausted');
+});
+
 test('only a verified repair permits the next charter packet above its original budget', async t => {
   const f = await assessed(t);
   const first = { ...start(), cumulativeCycles: 3, entries: [{ inputs, reviewerSession: 'r4', coverageLimitations: [] }] };
@@ -2442,4 +2457,146 @@ test('post-advance deferred closure excludes every initial writer', async t => {
     assert.throws(() => close({ family }), /independent/);
   }
   assert.equal(close({ family: 'independent' }).obligations.length, 0);
+});
+
+import { hash, jsonBytes } from '../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs';
+
+const digest = value => hash(jsonBytes(value));
+function fourth() {
+  let record = start();
+  let before;
+  for (let cycle = 0; cycle <= 3; cycle++) {
+    const current = { ...inputs, 'openspec/config.yaml': String(cycle).repeat(64) };
+    const correction = before && { verified: true, reference: 'validation', beforeInputs: before,
+      amendedInputs: current, strictExitCode: 0, metadataExitCode: 0 };
+    const p = convergencePacket({ record, inputs: current, packetHashes, authorSession: 'author',
+      reviewerSession: 'old-' + cycle, correction });
+    const check = cycle === 3 ? { id: 'F', status: 'resolved', disposition: 'applied', evidence: 'fixed',
+      reReviewReference: 'receipt-old-3' } : { id: 'F', status: 'persistent' };
+    const review = receipt(p, cycle ? { ledgerChecks: [check] } : { verdict: 'Verdict: Findings', findings: [finding('F')] });
+    record = accept(record, p, review, current).record;
+    before = current;
+  }
+  const modes = Object.fromEntries(Object.keys(inputs).map(key => [key, '100644']));
+  const decision = { schemaVersion: 1, reference: 'operator-4', change, parent: 'a'.repeat(40), target: 'b'.repeat(40),
+    predecessorSha256: digest(record), beforeSha256: digest({ inputs: before, modes }),
+    successorSha256: digest({ inputs, modes }), expiresAt: '2035-01-01T00:00:00.000Z' };
+  const { expiresAt, ...terms } = decision;
+  const amendment = { ...terms, decisionSha256: digest(decision) };
+  const admission = { decision, beforeModes: modes, modes, at: '2026-01-01T00:00:00.000Z',
+    reservation: { change, predecessorSha256: digest(record), decisionSha256: digest(decision),
+      state: 'reserved', session: 'fourth', failures: 0 }, status: 'active' };
+  return { record, inputs, packetHashes, authorSession: 'author', reviewerSession: 'fourth', admission,
+    correction: { verified: true, reference: 'strict', strictExitCode: 0, metadataExitCode: 0,
+      beforeInputs: before, amendedInputs: inputs, amendment } };
+}
+
+test('authorized fourth correction preserves the exhausted record and charges once', () => {
+  const request = fourth();
+  const p = convergencePacket(request);
+  const proof = { ...request, packet: p, review: receipt(p), currentInputs: inputs,
+    currentPacketHashes: packetHashes, recordIntegrityVerified: true };
+  const out = acceptConvergenceReview(proof);
+  assert.equal(out.record.cumulativeCycles, 4);
+  assert.equal(out.record.budget, 3);
+  assert.deepEqual(out.record.entries.slice(0, -1), request.record.entries);
+  assert.deepEqual(out.record.ledger, request.record.ledger);
+  assert.deepEqual(acceptConvergenceReview(proof), out);
+});
+
+function charge(request, overrides = {}) {
+  const packet = convergencePacket(request);
+  return acceptConvergenceReview({ ...request, packet, review: receipt(packet, overrides),
+    currentInputs: request.inputs, currentPacketHashes: packetHashes, recordIntegrityVerified: true });
+}
+
+test('fourth correction checks the full history, live reservation and closed decision', () => {
+  for (const mutate of [
+    q => delete q.admission,
+    q => delete q.correction.amendment,
+    q => q.correction.amendment.extra = true,
+    q => q.correction.amendment.parent = 'A'.repeat(40),
+    q => q.correction.amendment.target = '0'.repeat(64),
+    q => q.correction.amendment.change = 'other-change',
+    q => q.correction.amendment.reference = 'copied',
+    q => q.correction.amendment.decisionSha256 = 'a'.repeat(64),
+    q => q.record.entries.splice(1, 1),
+    q => q.record.entries[0].receipt.findings[0].impact = 'changed',
+    q => q.record.ledger[0].dispositions.pop(),
+    q => q.record.charter.tasks.push('1.2'),
+    q => q.record.binding.model = 'other',
+    q => q.record.budget = 4,
+    q => q.record.budget = 2,
+    q => q.record.cumulativeCycles = 2,
+    q => q.admission.decision.reference = 'forged',
+    q => q.admission.status = 'revoked',
+    q => q.admission.at = q.admission.decision.expiresAt,
+    q => q.admission.reservation.state = 'consumed',
+    q => q.admission.reservation.state = 'uncertain',
+    q => q.admission.reservation.session = 'another',
+    q => q.admission.reservation.failures = 2,
+    q => q.admission.beforeModes['openspec/config.yaml'] = '100755',
+    q => q.admission.modes['openspec/config.yaml'] = '100755',
+    q => q.inputs['openspec/config.yaml'] = 'e'.repeat(64),
+    q => q.correction.metadataExitCode = 1,
+    q => q.correction.strictExitCode = 1,
+  ]) {
+    const request = structuredClone(fourth());
+    mutate(request);
+    assert.throws(() => convergencePacket(request), String(mutate));
+  }
+});
+
+test('first gap or blocker consumes once and only the gap permits an unchanged packet repair', () => {
+  const request = fourth();
+  const gap = { coverageLimitations: [{ class: 'packet-gap', detail: 'evidence' }] };
+  for (const outcome of [gap, { verdict: 'Verdict: Findings', findings: [finding('new')] }, {}]) {
+    const first = charge(request, outcome);
+    assert.equal(first.action, 'recorded');
+    assert.equal(first.record.cumulativeCycles, 4);
+    assert.deepEqual(charge(request, outcome), first);
+    const repair = { ...request, record: first.record, correction: undefined, reviewerSession: 'repair',
+      admission: { ...request.admission, first: request.admission,
+        reservation: { ...request.admission.reservation, state: 'repair', session: 'repair',
+          firstStatusSha256: digest(first.reference), chargedSha256: digest(first.record) } } };
+    assert.throws(() => charge({ ...repair, inputs: { ...inputs, 'openspec/config.yaml': 'f'.repeat(64) } }));
+    assert.throws(() => charge({ ...request, record: first.record }));
+    if (outcome !== gap) {
+      assert.throws(() => charge(repair));
+      continue;
+    }
+    assert.equal(first.historicalAction, 'repair-packet');
+    const fixed = charge(repair);
+    assert.equal(fixed.record.cumulativeCycles, 4);
+    assert.equal(fixed.historicalAction, 'freeze-ready');
+    const stopped = charge(repair, gap);
+    assert.equal(stopped.historicalAction, 'blocked');
+    assert.equal(stopped.record.cumulativeCycles, 4);
+    assert.throws(() => charge({ ...repair, record: stopped.record, reviewerSession: 'again' }));
+  }
+});
+
+test('definite failure retains exclusive successor, prior cost and one separately approved retry', async () => {
+  const { convergenceDecision } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
+  const amendmentRequest = fourth();
+  const { record, admission } = amendmentRequest;
+  const priorAttempt = { verified: true, reference: 'attempt', binding, inputs };
+  const retry = { record, amendmentRequest, priorAttempt, currentInputs: inputs, launchFailures: 1,
+    authority: { reference: 'grant', write: true, validate: true, review: true },
+    preflight: true, repeated: false, contradictory: false, drift: false, validation: 'pass' };
+  const decide = overrides => convergenceDecision({ ...retry, ...overrides }).action;
+  assert.equal(decide(), 'stop');
+  Object.assign(admission.reservation, { failures: 1, retryAuthorized: true, priorOutput: 'attempt',
+    priorStatusSha256: digest(priorAttempt) });
+  const retained = structuredClone(retry);
+  assert.equal(decide(), 'retry-launch');
+  assert.deepEqual(retry, retained);
+  for (const override of [{ priorAttempt: null }, { launchFailures: 0 }, { launchFailures: 2 },
+    { priorAttempt: { ...priorAttempt, binding: { ...binding, model: 'new' } } },
+    { amendmentRequest: undefined }, { currentInputs: { ...inputs, 'openspec/config.yaml': 'b'.repeat(64) } }]) {
+    assert.equal(decide(override), 'stop');
+  }
+  admission.reservation.state = 'uncertain';
+  assert.equal(decide(), 'stop');
+  assert.equal(record.cumulativeCycles, 3);
 });

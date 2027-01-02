@@ -921,3 +921,63 @@ guard, protected finish and safety controls remain binding.
 The [finish rubric](integration.md#advisory-merge-risk) summarizes supplied
 candidate observations in `mergeRisk` and `prSummary`. Missing evidence
 counts against confidence. No tier verifies evidence or authorizes finish.
+
+## One charter amendment
+
+Only a later verified integrated parent may activate this rule. Use the same
+[root contributor contract](#mode-selection-and-local-result) as mode selection.
+Place `<!-- openspec-charter-amendment: v1 DIGEST -->` within the first twelve
+lines alongside Direct-CLI and a selected review proof level.
+Replace DIGEST with the qualified review package's `amendmentPackage()` result
+from `review-inputs.mjs`. It hashes the canonical array of raw SHA-256 pins
+for orchestration-core, review-schemas, review-inputs and review-candidate, in
+that order. Verify the entire package independently. Preserve historical pins.
+Use full lowercase 40-hex commit IDs. Resolve `parent` from the draft base and
+`target` from the freshly verified integration ref. Prove ancestry. Keep each
+old approval with its own inputs and policy. Never update frozen bytes in place.
+
+1. Stop at three. Authenticate the separate operator decision outside the worker
+   packet. Under the exclusive change lease, retain the exhausted record and
+   original grant. Compare the complete prior receipt chain, ledger and usage
+   with private custody. Require the exact successor and the terms in the
+   portable worker handoff's “One authorized successor” procedure. Reject any
+   narrower grant, policy drift or unavailable current decision.
+2. Reserve once by change and predecessor across all decision IDs. Use the
+   Supervisor's owner-private `briefRecords` (otherwise `amendmentRecords`)
+   outside both checkouts. Seal the admission as `input.amendment` with file
+   and SHA-256. Put an identical `amendmentAdmission` in the private expectation
+   in that directory. The schema-1 admission holds the decision, active
+   `status`, UTC `at`, `workspace`, `integrationRef`, `originalGrant`, current
+   `planningGrant`, `beforeModes`, `modes`, `lease`, `requestSha256`,
+   `verifierSha256`, `reviewerSha256`, usage (reviews, limit and spendSha256)
+   and reservation. Bind the reservation to change, predecessorSha256,
+   decisionSha256, session, state `reserved` and zero failures.
+   The Supervisor maintains `<change>.current.json` exclusively in that
+   private directory, and local verifiers authenticate against the retained
+   file rather than an external KMS ledger.
+3. Maintain the authoritative `<change>.current.json` atomically in that
+   directory. Keep it equal to the admission for proposal correction and
+   preparation. Supply the sealed pre-review record and planningModes as the
+   observation and the pinned request and expectation under reviewEvidence.
+   Validate the successor and rehash every planning file. Before launch add
+   `dispatch` with the exact output path and attempt to current state. Never
+   redispatch a pending or uncertain attempt. Hold all costs and the exclusive
+   reservation on definite failure. Only the existing separately granted
+   retry with verified invalid-receipt evidence can use failures 1,
+   retryAuthorized true, priorOutput and priorStatusSha256. Preserve prior
+   launches, spend, binding and limits. Exhaustion leaves the claim held.
+4. Replay the first receipt against sealed admission. Atomically retain the
+   transition, ledger and spend once even after expiry, revocation, supersession
+   or target movement. Match duplicate delivery by the sealed receipt and
+   return the same record. Keep current decision changes intact. For active
+   acceptance replace dispatch with settlement (reviews, minutesUsed,
+   spendSha256 and statusSha256) and mark the reservation consumed with
+   chargedSha256 over the returned record. Recheck live authority on assessment.
+   Missing settlement or drift blocks readiness without undoing the charge.
+5. For a first packet gap only, retain the initial admission as `first` and
+   its sealed request, expect, export and output paths as `firstProof`. Supply
+   the charged record and a fresh repair reservation with state `repair`,
+   chargedSha256 and firstStatusSha256. Require current authority and separate
+   launch allowance. Preserve the count at four. Require fresh exact approval
+   for changed covered bytes and separate freeze, execution and protected
+   publication authority. No extra time, tokens or implementation cycles follow.

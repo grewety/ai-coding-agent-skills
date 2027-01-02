@@ -1724,3 +1724,10 @@ test("Claude failover guides describe qualification, exposure and recovery", asy
   assert.match(await guide("openspec-review-configuration"), /apiKeyQualification[\s\S]*estimatedFailoverUsd/);
   assert.match(await guide("openspec-operator-runbook"), /failover-anchor-[\s\S]*failoverCommitment/);
 });
+
+test("the integrated charter amendment marker pins the portable verifier scripts", async () => {
+  const { amendmentPolicy } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs");
+  const source = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");
+  amendmentPolicy(source);
+  assert.throws(() => amendmentPolicy(source.replace("openspec-charter-amendment: v1", "openspec-charter-amendment: v2")));
+});

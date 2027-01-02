@@ -394,3 +394,12 @@ remaining minutes, deadline and non-cycle stops before requesting a decision.
    re-review, refreeze and obtain exact successor approval before reusing local
    work. Check every open ID against the closure gate before each publication
    event. Closure removes only that hold.
+
+## After three charter corrections
+
+Keep the stop unless the original budget and verified count both equal three
+and the operator authorizes [one exact successor](../skills/software-development/openspec-delivery/references/delivery-policy.md#one-charter-amendment).
+Hold serialized custody from reservation through settlement. Retain the first
+verified receipt and charge even if the decision or target changes. Withhold
+readiness on drift. Reconcile uncertain launches before any further action.
+No amendment extends spend, time, implementation, Git or publication authority.

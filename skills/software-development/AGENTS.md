@@ -25,6 +25,8 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
 
 - Delivery owns integrated recovery admission, first-candidate ancestry and planning inputs, and publication holds in `recovery-custody.mjs`. Keep `operator-recovery.mjs` byte-identical with orchestration.
 
+- `operator-planning.mjs` verifies the [single charter amendment](openspec-delivery/references/delivery-policy.md#one-charter-amendment) against integrated policy, private Supervisor custody and the sealed packet. Preserve original grants and charge receipts before checking current acceptance.
+
 - Delivery owns [policy inspection](openspec-delivery/references/delivery-policy.md#inspect-review-limits). Keep `policy-context` offline and separate from review admission and ledger writes.
 
 - Delivery owns [skill specialization](openspec-delivery/references/delivery-policy.md#skill-specialization) and [advisory merge risk](openspec-delivery/references/integration.md#advisory-merge-risk). Preserve the integrated policy and all existing finish predicates.
