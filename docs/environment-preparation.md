@@ -130,7 +130,7 @@ Keep global policy in a private non-roaming directory per host. Prepare a privat
 
 Current source versions are delivery 1.34.2 and its affected
 `openspec-development` plugin 1.34.2; `openspec-next` is 0.11.6 and
-`autonomous-orchestration` is 1.34.3 (core skill 0.44.3). The `delivery-operations`
+`autonomous-orchestration` is 1.34.4 (core skill 0.44.4). The `delivery-operations`
 bundle is 1.71.0, wiki sync is 1.52.0, and Supervisor is 1.38.0. For automatic Wave-Trains, qualify the [private runner host](delivery-operations.md#bounded-project-pipelines) separately. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's

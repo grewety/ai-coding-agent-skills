@@ -62,7 +62,7 @@ Inspect `verdict` and ordered `reviews` even on exit zero. A veto or critical, h
 
 ## Packaged Direct-CLI review
 
-Install core skill 0.44.3 from the optional `autonomous-orchestration` 1.34.3 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
+Install core skill 0.44.4 from the optional `autonomous-orchestration` 1.34.4 bundle. The [exclusive worker runtime](worker-runtime.md) keeps its own native qualification.
 
 A [fourth charter correction](../skills/autonomous-ai-agents/autonomous-implementation-review/references/worker-handoff.md#one-authorized-successor)
 uses the same qualified reviewer in a fresh session. Retain the private
@@ -186,6 +186,14 @@ convergence limits. Keep the expectation separate from the attempt.
 
 Direct-CLI preparation and offline readback support whole files up to
 128 KiB (131,072 bytes) each. They verify the complete file bytes and hashes.
+Only text edits to existing regular top-level `tests/*.mjs` files with unchanged
+path and mode qualify for bounded context. Direct-CLI scans both full sources
+for unsafe content and unclassified host paths before exporting either version.
+For each version (before and after), it seals the complete file through 128 KiB
+or a notice with its path, byte length and digest above that limit. Read every
+assigned patch because hunks for one file can span multiple packets.
+Unchanged content outside those hunks is omitted. Citation follow-ups, targeted
+fixes, impacted files, attachments and plans retain the 128 KiB whole-file limit.
 The aggregate export limit is 8 MiB. Diff packets, packet feasibility and
 native replies have separate bounds.
 

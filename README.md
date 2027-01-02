@@ -45,7 +45,9 @@ Start with `openspec-development`. See the [host guide](docs/harnesses.md) for s
 
 ## Install with Claude Desktop
 
-Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.34.3 (core 0.44.3) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
+Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.34.4 (core 0.44.4) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
+
+For eligible top-level `tests/*.mjs` edits above 128 KiB, Direct-CLI scans both sources and sends source notices with every changed hunk. Whole-file limits apply to citation follow-ups, targeted fixes, impacted files, attachments and plans.
 
 Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skills/downloads/index.html). Check the new chat picker and verify shell access separately. See [Claude installation](docs/claude-installation.md) for plan limits, account sync and [Anthropic's plugin instructions](https://claude.com/docs/plugins/overview).
 
