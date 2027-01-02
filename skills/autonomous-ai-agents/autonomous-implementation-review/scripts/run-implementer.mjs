@@ -107,7 +107,8 @@ function testContextNotice(name, bytes) {
     "Partial source context: " + name,
     "Source bytes: " + bytes.length,
     "SHA-256: " + hash(bytes),
-    "Unchanged content outside diff hunks omitted. Read the assigned diff/packet-*.patch for changes.",
+    "Unchanged content outside diff hunks omitted. Other packets may contain more hunks for this file.",
+    "Read every assigned diff/packet-*.patch.",
     "",
   ].join("\n"));
 }
@@ -124,8 +125,10 @@ export function testContextNotices({ entries, diff, eligible, needed, inventory,
   }
   const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
   for (const [index, entry] of entries.entries()) {
+    const base = sourceEntry("base/" + entry.before);
     const target = sourceEntry("target/" + entry.after);
-    if (!eligible.has(target) || inventory.get(target.oid).length <= fileLimit) continue;
+    if (!eligible.has(base) || !eligible.has(target)) continue;
+    if (inventory.get(base.oid).length <= fileLimit && inventory.get(target.oid).length <= fileLimit) continue;
     const section = sections[index];
     need(section?.startsWith(`diff --git a/${entry.before} b/${entry.after}\n`) && /^@@ /m.test(section),
       "Missing oversized test diff hunk");

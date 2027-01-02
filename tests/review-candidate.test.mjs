@@ -96,8 +96,7 @@ async function modifiedTests(t, sizes = [169404, 164461], customize = () => {}, 
   return { f, before, after, diff };
 }
 
-test("large modified tests retain every hunk through sealed CLI preparation and replay", async t => {
-  const { f, before, after, diff } = await modifiedTests(t);
+async function verifyTestEditReplay({ f, before, after, diff }) {
   const bytes = jsonBytes(f.request);
   f.expect.requestSha256 = hash(bytes);
   await writeFile(f.file("request.json"), bytes);
@@ -110,7 +109,12 @@ test("large modified tests retain every hunk through sealed CLI preparation and 
   const files = path.join(f.file("export"), "files");
   for (const [i, name] of largeTests.entries()) {
     for (const [side, body] of [["base", before[i]], ["target", after[i]]]) {
-      const notice = await readFile(path.join(files, side, name), "utf8");
+      const sealed = path.join(files, side, name);
+      if (Buffer.byteLength(body) <= 128 * 1024) {
+        assert.deepEqual(await readFile(sealed), Buffer.from(body));
+        continue;
+      }
+      const notice = await readFile(sealed, "utf8");
       for (const value of [name, String(Buffer.byteLength(body)), hash(body), "omitted", ".patch"]) {
         assert.ok(notice.includes(value), value);
       }
@@ -122,6 +126,20 @@ test("large modified tests retain every hunk through sealed CLI preparation and 
   const { verified } = await replayFixture(f, "complete");
   assert.equal(verified.result.verdict, "no_findings");
   assert.equal(verified.coverage, "whole-file");
+}
+
+test("large modified tests retain every hunk through sealed CLI preparation and replay", async t => {
+  await verifyTestEditReplay(await modifiedTests(t));
+});
+
+test("large modified tests shrink and grow across 128 KiB through CLI replay", async t => {
+  const edits = await modifiedTests(t, [131073, 131072], (_before, after) => {
+    after[0] = after[0].replace("// padding\n", "");
+    after[1] = after[1].replace("// padding\n", "// padding\n// padding\n");
+  });
+  assert.ok(Buffer.byteLength(edits.after[0]) < 128 * 1024);
+  assert.ok(Buffer.byteLength(edits.after[1]) > 128 * 1024);
+  await verifyTestEditReplay(edits);
 });
 
 test("large modified tests preserve split annotated hunks and reject changed seals", async t => {
@@ -131,7 +149,10 @@ test("large modified tests preserve split annotated hunks and reject changed sea
   request.limits.diffBytes = 560;
   const { files, manifest } = await buildExport(request);
   assert.equal(files.get("target/" + largeTests[0]).toString(), after[0]);
-  assert.ok(files.get("target/" + largeTests[1]).toString().includes(hash(after[1])));
+  const message = files.get("target/" + largeTests[1]).toString();
+  assert.ok(message.includes(hash(after[1])));
+  assert.match(message, /other packets may contain more hunks/i);
+  assert.match(message, /Read every assigned diff\/packet-\*\.patch/);
   const patches = manifest.packets.map(packet => {
     const patch = files.get(packet.paths.find(name => name.endsWith(".patch")));
     assert.equal(hash(patch), packet.grounding.patchSha256);

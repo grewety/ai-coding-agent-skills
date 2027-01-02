@@ -25,8 +25,8 @@ One authorized change/group per worker. No GitHub writes.
 
 ## Portable core
 
-Use the [review rubric, second opinions and recovery](references/worker-handoff.md) without Hermes or Herdr.
-`scripts/review-dispatch.mjs` advises only.
+See [review rubric, second opinions and recovery](references/worker-handoff.md) without Hermes or Herdr.
+`scripts/review-dispatch.mjs` advises but never seals.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Runtime and review
