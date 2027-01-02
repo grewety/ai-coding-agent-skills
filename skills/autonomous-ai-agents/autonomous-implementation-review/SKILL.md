@@ -82,7 +82,7 @@ To compress, run `/goal pause`, `/compress here 2`, `/context`, `/goal resume`.
 ## Procedure
 
 1. Verify isolation via `openspec-delivery`. Reuse verified evidence. Stop discovery once bound.
-2. Verify installed version against source and integrated-parent authority before edits. The Driver edits by default. Follow [launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
+2. Verify installed version against source and integrated-parent authority before edits. The Driver edits by default. See [launch](references/worker-handoff.md#worker-launch-and-settlement).
 3. Before gates, verify sealed settlement and exact-path output. Use `readHandoff` and `exposeOperatorInteraction` on waits (Herdr fallback, one `--resume-from` on `inconclusive`). See [cap recovery](#executor-turn-cap-recovery).
 4. Freeze the committed candidate via `openspec-delivery`. Send its packet and gates to the Reviewer.
 5. Per `references/worker-handoff.md`, require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
@@ -94,15 +94,15 @@ To compress, run `/goal pause`, `/compress here 2`, `/context`, `/goal resume`.
 
 `Iteration budget exhausted` stops the worker. It never self-continues or switches role.
 Only the Driver handles caps via delivery's `workerContinuationDecision`.
-Allow one continuation per native task in the existing checkout. A second cap stops. Never reset by splitting, relabeling or switching sessions.
+Allow one continuation per native task in the existing checkout. A second cap stops; never reset by splitting, relabeling or switching sessions.
 Keep identity, budget, review, native-input gates and legacy approvals.
 
 ## Verification
 
-Preserve conflicts. Run targeted and full tests plus exact candidate review.
+Preserve conflicting changes. Run targeted and full tests plus exact candidate review.
 
 ## Next-step hints
 
-At a completed milestone, offer one advisory line naming 1–2 skills and why. Skip Q&A, code reading and debugging.
+Only at a completed milestone, offer one advisory line naming 1–2 skills and why. Skip Q&A, code reading and debugging.
 Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
 - After a zero-finding verdict, suggest `git-commit-message` for preview or `openspec-delivery` for finish or archive checks.
