@@ -22,7 +22,7 @@ for (const name of workflows) {
   if (name !== "openspec-next") pointers.set("com.github.copilot/agents/" + name + ".agent.md", target);
 }
 
-test("marketplaces mirror all Claude bundles and root plugins select the core", () => {
+test("single-root marketplaces advertise only the Claude core selection", () => {
   assert.deepEqual(catalog.plugins.map(p => p.name), [
     "openspec-development", "autonomous-orchestration", "delivery-operations", "intent-driven-testing",
   ]);
@@ -31,16 +31,14 @@ test("marketplaces mirror all Claude bundles and root plugins select the core", 
   for (const file of catalogs) {
     const { name, plugins } = json(file);
     assert.equal(name, catalog.name);
-    const expected = catalog.plugins.map(plugin => {
-      const { strict, ...entry } = plugin;
-      return file.startsWith(".agents") ? {
-        ...entry,
-        source: { source: "local", path: "./" },
-        policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
-        category: "Developer Tools",
-      } : entry;
-    });
-    assert.deepEqual(plugins, expected, file);
+    const { strict, ...entry } = core;
+    const expected = file.startsWith(".agents") ? {
+      ...entry,
+      source: { source: "local", path: "./" },
+      policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+      category: "Developer Tools",
+    } : entry;
+    assert.deepEqual(plugins, [expected], file);
   }
 });
 

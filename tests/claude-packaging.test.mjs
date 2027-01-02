@@ -63,13 +63,13 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));
+  const corePlugin = marketplace.plugins.find(({ name }) => name === "openspec-development");
   const mirrorProjection = plugins => plugins.map(({ name, version, skills }) => ({ name, version, skills }));
   for (const mirror of [".agents/plugins/marketplace.json", ".cursor-plugin/marketplace.json"]) {
     const value = JSON.parse(await readFile(path.join(root, mirror), "utf8"));
-    assert.deepEqual(mirrorProjection(value.plugins), mirrorProjection(marketplace.plugins), mirror);
+    assert.deepEqual(mirrorProjection(value.plugins), mirrorProjection([corePlugin]), mirror);
   }
   const codexPlugin = JSON.parse(await readFile(path.join(root, ".codex-plugin/plugin.json"), "utf8"));
-  const corePlugin = marketplace.plugins.find(({ name }) => name === "openspec-development");
   assert.equal(codexPlugin.version, corePlugin.version);
   assert.deepEqual(codexPlugin.skills, corePlugin.skills);
   const packages = await discoverSkillPackages({ root });
