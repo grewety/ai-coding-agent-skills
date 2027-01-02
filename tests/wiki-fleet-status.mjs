@@ -775,12 +775,27 @@ async function trainControls(t) {
   fs.unlinkSync(marker);
   const { createPrivateMarker } = await loadWiki("scaffold");
   const originalError = new Error("verification failure");
+  const { unchanged } = await loadWiki("wiki-runtime");
+  const parentInfo = fs.statSync(directory, { bigint: true });
+  let replacement;
+  assert.throws(() => createPrivateMarker(directory, parentInfo, "wave-train.pause", opened => {
+    fs.unlinkSync(marker);
+    fs.writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
+    replacement = fs.lstatSync(marker, { bigint: true });
+    assert.equal(unchanged(opened, replacement), false);
+    throw originalError;
+  }), error => error === originalError);
+  assert.ok(unchanged(replacement, fs.lstatSync(marker, { bigint: true })));
+  for (const key of ["ino", "ctimeNs", "mtimeNs", "birthtimeNs"]) {
+    assert.equal(unchanged(replacement, { ...replacement, [key]: replacement[key] + 1n }), false, key);
+  }
+  fs.unlinkSync(marker);
   const failCleanup = () => { throw new Error("cleanup failure"); };
   const unlink = t.mock.method(fs, "unlinkSync", failCleanup);
   syncBuiltinESMExports();
   try {
-    assert.throws(() => createPrivateMarker(directory, fs.statSync(directory, { bigint: true }),
-      "wave-train.pause", () => { throw originalError; }), error => error === originalError);
+    assert.throws(() => createPrivateMarker(directory, parentInfo, "wave-train.pause",
+      () => { throw originalError; }), error => error === originalError);
     assert.equal(unlink.mock.callCount(), 1);
   } finally {
     unlink.mock.restore();

@@ -352,7 +352,7 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
     if (bytes !== null || !opened) throw error;
     try {
       for (const [directory, info] of parents) assertDirectory(directory, info);
-      const current = nodeInfo(target);
+      const current = nodeInfo(target); // lstatSync and fstatSync both use { bigint: true } for size and timestamps.
       if (current?.isFile() && current.size === 0n && unchanged(opened, current)) unlinkSync(target);
     } catch { /* Preserve the verification failure. */ }
     throw error;
