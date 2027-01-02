@@ -21,8 +21,12 @@ export function coreScreenReady(text, marker) {
   const lines = stripVTControlCharacters(text).trimEnd().split(/\r?\n/);
   if (lines.pop().trim() !== marker.trim()) return false;
   // Only inspect the bottom prompt and adjacent menu rows. Checkpoint prose is transcript history.
-  const prompt = lines.slice(-6).map(line => line.replace(/^[\s│┃]+/u, "").trimEnd());
-  const composer = prompt.findLastIndex(line => /^[›❯>]/u.test(line));
+  const prompt = lines.slice(-12).map(line => line.replace(/^[\s│┃]+/u, "").trimEnd());
+  const cursor = /^[›❯>]\s*/u;
+  const option = /^(?:\d+[.)]\s*)?(?:yes|no|allow|deny|approve|decline|confirm|trust)\b/i;
+  const composer = prompt.findLastIndex(row => cursor.test(row) && !option.test(row.replace(cursor, "")));
+  // A working agent can keep the composer and idle footer visible below its status.
+  const busy = /^(?:[•✻✶✳✽✢·*](?:.*[•·(])?\s*)?esc to (?:interrupt|cancel)\b/i;
   const modalHeaders = [
     /^(?:do you trust|i trust|yes,? i trust|workspace trust|trust and continue|untrusted)\b/i,
     /^trust\b.{0,100}\b(?:folder|directory|workspace|files?|project|repository|authors?|contents?)\b/i,
@@ -31,14 +35,13 @@ export function coreScreenReady(text, marker) {
     /^allow\b.*\?/i,
   ];
   const activeControls = [
-    /^(?:confirm|approve|decline)(?:$|[?:]|\s+.*\?)/i,
+    option,
     /^(?:would you like to|do you want to)\b.*\?/i,
-    /^\d+[.)]\s*(?:yes|no|allow|deny|approve|decline|confirm|trust)\b/i,
-    /\by\s*\/\s*n\b|\besc to (?:interrupt|cancel)\b/i,
+    /\by\s*\/\s*n\b/i,
   ];
   return !prompt.some((row, index) => {
-    const line = row.replace(/^[›❯>]\s*/u, "");
-    return modalHeaders.some(pattern => pattern.test(line)) ||
+    const line = row.replace(cursor, "");
+    return busy.test(line) || modalHeaders.some(pattern => pattern.test(line)) ||
       (index >= composer && activeControls.some(pattern => pattern.test(line)));
   });
 }

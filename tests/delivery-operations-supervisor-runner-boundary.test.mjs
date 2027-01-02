@@ -703,6 +703,25 @@ async function checkCoreBatch(t) {
     "Approve the plan?",
   ].join("\n");
   const readyScreen = "› Implement a feature\n" + footer;
+  const working = "• Working (3s • esc to interrupt)\n\n› Implement a feature\n\n" + footer;
+  const approval = "Approve this command?\n❯ Yes\n  No\n" + footer;
+  await t.test("busy rows remain visible above bordered and multiline composers", () => {
+    const starting = "• Starting MCP servers (0/2) (1s • esc to interrupt)";
+    const thinking = "✻ Thinking… (12s · esc to interrupt)";
+    assert.equal(coreScreenReady(working, footer), false);
+    assert.equal(coreScreenReady(starting + "\n\n" + readyScreen, footer), false);
+    for (const box of ["\n\n────\n❯\n────\n", "\n\n────\n\n❯\n\n\n────\n\n"]) {
+      assert.equal(coreScreenReady(thinking + box + "  ? for shortcuts", "? for shortcuts"), false);
+    }
+    assert.equal(coreScreenReady("• The shortcut is esc to interrupt.\n" + readyScreen, footer), true);
+  });
+  await t.test("menu selectors cannot establish an idle composer", () => {
+    assert.equal(coreScreenReady(approval, footer), false);
+    for (const menu of ["Do you want to proceed?\n❯ Yes\n  No", "› Allow\n  Deny", "> No", "Yes\nNo",
+      "❯ 1. Yes\n  2. No", "❯ Allow this action\n  Deny"]) {
+      assert.equal(coreScreenReady(menu + "\n" + footer, footer), false, menu);
+    }
+  });
   for (const [agent, composer, marker, prompts] of [
     ["codex", "› Implement a feature", footer, ["Do you trust the contents of this directory?"]],
     ["claude", "❯", "? for shortcuts", ["Do you trust the files in this folder?", "Yes, I trust this folder"]],
@@ -718,10 +737,10 @@ async function checkCoreBatch(t) {
       for (const unknown of ["", "Ready", "Loading…", idle + "unknown"]) {
         assert.equal(coreScreenReady(unknown, marker), false);
       }
-      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm"]) {
+      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm", "Esc to interrupt", "Esc to cancel"]) {
         assert.equal(coreScreenReady(prompt + "\n" + idle, marker), false);
       }
-      for (const option of ["1. Yes, proceed", "Approve the plan?", "Confirm?", "[y/n]", "Esc to interrupt"]) {
+      for (const option of ["1. Yes, proceed", "Approve the plan?", "Confirm?", "[y/n]"]) {
         assert.equal(coreScreenReady(option + "\n" + idle, marker), true);
         assert.equal(coreScreenReady(option + "\n" + marker, marker), false);
         assert.equal(coreScreenReady(composer + "\n" + option + "\n" + marker, marker), false);
@@ -994,7 +1013,8 @@ async function checkCoreBatch(t) {
   drift = true;
   assert.equal((await relay()).slots[0].reason_code, "custody");
   drift = false;
-  for (screen of ["", "Unknown screen", "Permission required\n" + readyScreen, "Trust this folder?\n" + readyScreen]) {
+  for (screen of ["", "Unknown screen", working, approval,
+    "Permission required\n" + readyScreen, "Trust this folder?\n" + readyScreen]) {
     assert.equal((await relay()).slots[0].reason_code, "custody");
     assert.equal(sends.length, 2);
     assert.equal(fs.existsSync(path.join(root, grants[0].change_id, "supervisor-decision.json")), false);
