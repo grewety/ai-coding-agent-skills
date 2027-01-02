@@ -11,7 +11,7 @@ import {
   blacksmithWindowsReplayCeilings, estimateShardFileDuration as shardDuration, hostedWindowsSixShardCeilings, partitionTestFiles,
 } from "../scripts/test-shard.mjs";
 import {
-  discoverFixtureNames, estimateTestFileDuration, fixtureWorkerCount, parseFixtureNames, prepareWindowsFixtureCache,
+  discoverFixtureNames, estimateTestFileDuration, fixtureWorkerCount, nestedEnvironment, parseFixtureNames, prepareWindowsFixtureCache,
   printTimings, regularFile, runFixtureWorkers, runTestFiles, shardedFixtureJobs,
 } from "./test-shards.mjs";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
@@ -1741,14 +1741,174 @@ test("native and Linux parallel workers apply childEnvironment after isolation",
   match(stdout, /both runs passed/);
 });
 
+test("strict fixture probes block Node coverage injection without changing the worker environment", t => {
+  const directory = makePrivateTempDir("coverage-", t);
+  const source = Object.freeze({ Node_V8_Coverage: directory, KEEP: "yes" });
+  deepEqual(nestedEnvironment(source), { KEEP: "yes", NODE_V8_COVERAGE: undefined });
+  const output = runFixtureCode(`
+    process.env.NODE_V8_COVERAGE = ${JSON.stringify(directory)};
+    const env = { node_v8_coverage: "alias", NODE_V8_COVERAGE: "override", KEEP: "yes" };
+    const probe = ["-p", "JSON.stringify([process.env.KEEP, 'NODE_V8_COVERAGE' in process.env, 'node_v8_coverage' in process.env])"];
+    const child = runner.spawnFixtureSync(process.execPath, probe, { env, encoding: "utf8" });
+    if (child.status) throw Error(child.stderr);
+    console.log(JSON.stringify([JSON.parse(child.stdout), env.NODE_V8_COVERAGE, process.env.NODE_V8_COVERAGE]));
+  `);
+  deepEqual(JSON.parse(output), [["yes", false, false], "override", directory]);
+});
+
+test("overlapping launches release the POSIX mask only after the last exit", { skip: process.platform === "win32" }, () => {
+  runFixtureCode(`
+    const { default: assert } = await import("node:assert/strict");
+    for (const original of [0o002, 0o047, 0o077]) {
+      for (const first of [0, 1]) {
+        process.umask(original);
+        const gates = [Promise.withResolvers(), Promise.withResolvers()];
+        const calls = gates.map(gate => runner.runTestFiles([], [], {
+          serial: true, runNative: () => gate.promise,
+        }));
+        assert.equal(process.umask(), original | 0o022);
+        gates[first].reject(Error("failed worker"));
+        await assert.rejects(calls[first], /failed worker/);
+        assert.equal(process.umask(), original | 0o022);
+        gates[1 - first].resolve(0);
+        assert.equal(await calls[1 - first], 0);
+        assert.equal(process.umask(), original);
+      }
+    }
+  `);
+});
+
+test("Linux native and fallback workers never use a rejected scratch base", { skip: process.platform !== "linux" }, t => {
+  const root = makePrivateTempDir("scratch-selection-", t);
+  const output = runFixtureCode(`
+    const { default: assert } = await import("node:assert/strict");
+    const { default: fs } = await import("node:fs");
+    const { syncBuiltinESMExports } = await import("node:module");
+    const { join, dirname } = await import("node:path");
+    const parent = fs.realpathSync(${JSON.stringify(root)});
+    fs.mkdirSync(join(parent, ".git"), { mode: 0o700 });
+    const root = join(parent, "synthetic");
+    fs.mkdirSync(root, { mode: 0o700 });
+    const preferred = join(root, "preferred");
+    const fallback = join(root, "fallback");
+    for (const base of [preferred, fallback]) fs.mkdirSync(base, { mode: 0o700 });
+    process.env.XDG_RUNTIME_DIR = preferred;
+    process.env.TMPDIR = fallback;
+    const { mkdtempSync, mkdirSync, lstatSync, accessSync } = fs;
+    let scenario, attempts, inherited;
+    // Simulate one eligible tmpfs even on hosts without shared memory.
+    fs.statfsSync = dir => ({ type: dir === preferred ? 0x01021994 : 0, bavail: 2 ** 20, bsize: 4096 });
+    // The synthetic filesystem ends at root. Keep real markers inside it.
+    const external = new Set();
+    for (let dir = parent; !external.has(dir); dir = dirname(dir)) external.add(dir);
+    fs.accessSync = (file, mode) => {
+      if (file === "/usr/bin/git" || file === "/usr/bin/python3") {
+        if (scenario === "tools") throw Error("missing tool");
+        return;
+      }
+      return accessSync(file, mode);
+    };
+    fs.mkdtempSync = prefix => {
+      if (prefix.endsWith("/st-")) attempts.push(dirname(prefix));
+      const dir = mkdtempSync(prefix);
+      if (scenario === "setgid" && dirname(dir) === preferred) {
+        const info = lstatSync(dir);
+        assert.equal(info.uid, process.getuid());
+        assert.equal(info.mode & 0o777, 0o700);
+        assert.equal(info.mode & 0o2000, lstatSync(preferred).mode & 0o2000);
+        assert.equal(info.mode & 0o5000, 0);
+        inherited = info.mode & 0o7777;
+      }
+      if (scenario === "sticky" && dirname(dir) === preferred) fs.chmodSync(dir, 0o1700);
+      if (scenario === "link" && dirname(dir) === preferred) {
+        fs.rmdirSync(dir);
+        fs.symlinkSync(fallback, dir);
+      }
+      if (prefix.endsWith("/st-") && (scenario === "all" || (scenario === "mode" && dirname(dir) === preferred))) {
+        fs.chmodSync(dir, 0o755);
+      }
+      return dir;
+    };
+    fs.lstatSync = (file, ...args) => {
+      if (args[0]?.throwIfNoEntry === false && external.has(dirname(file))) return undefined;
+      const stat = lstatSync(file, ...args);
+      if (stat && scenario === "uid" && dirname(file) === preferred) stat.uid++;
+      return stat;
+    };
+    fs.mkdirSync = (file, options) => {
+      if (scenario === "write" && file.endsWith("/git-templates")) throw Error("full preferred base");
+      return mkdirSync(file, options);
+    };
+    syncBuiltinESMExports();
+    assert.deepEqual(runner.preferredScratchRoots(), [preferred]);
+    fs.mkdirSync(join(root, ".git"));
+    assert.deepEqual(runner.preferredScratchRoots(), []);
+    const native = () => runner.runTestFiles(["openspec-references.test.mjs"], [], { serial: true });
+    attempts = [];
+    await assert.rejects(native, /private scratch/);
+    assert.deepEqual(attempts, []);
+    fs.rmdirSync(join(root, ".git"));
+    fs.mkdirSync(join(preferred, ".agents"));
+    assert.equal(await native(), 0);
+    assert.deepEqual(attempts, [fallback]);
+    fs.mkdirSync(join(fallback, "AGENTS.md"));
+    attempts = [];
+    await assert.rejects(native, /private scratch/);
+    assert.deepEqual(attempts, []);
+    fs.rmdirSync(join(preferred, ".agents"));
+    assert.equal(await native(), 0);
+    assert.deepEqual(attempts, [preferred]);
+    fs.rmdirSync(join(fallback, "AGENTS.md"));
+    process.env.TMPDIR = join(root, "absent");
+    attempts = [];
+    assert.equal(await native(), 0);
+    assert.deepEqual(attempts, [preferred]);
+    process.env.TMPDIR = fallback;
+    for (scenario of ["mode", "sticky", "uid", "link", "all", "write", "tools", "setgid"]) {
+      if (scenario === "setgid") fs.chmodSync(preferred, 0o2700);
+      attempts = [];
+      const launch = () => runner.runTestFiles(["openspec-references.test.mjs"], [], {
+        serial: !["write", "tools"].includes(scenario), parallelism: 2,
+        runWorkers() { throw Error("unexpected parallel launch"); },
+        childEnvironment(env) {
+          if (scenario === "all") throw Error("unsafe launch");
+          return env;
+        },
+      });
+      if (scenario === "all") await assert.rejects(launch, /private scratch/);
+      else assert.equal(await launch(), 0, scenario);
+      const single = scenario === "tools" || scenario === "setgid";
+      assert.deepEqual(attempts, single ? [preferred] : [preferred, fallback], scenario);
+      for (const base of [preferred, fallback]) assert.deepEqual(fs.readdirSync(base), []);
+    }
+    console.log("Inherited scratch mode " + inherited.toString(8));
+  `);
+  match(output, /Inherited scratch mode (?:2700|700)/);
+  t.diagnostic(output.trim().split("\n").at(-1));
+});
+
+test("a failed native launch restores the caller's mask and keeps timing slots", { skip: process.platform === "win32" }, async () => {
+  const original = process.umask();
+  const file = "example.test.mjs";
+  await rejects(runTestFiles([file], [], {
+    serial: true, timings: true,
+    async runNative(files, args, { timings }) {
+      equal(process.umask(), original | 0o022);
+      deepEqual(timings, new Map([[file, []]]));
+      throw new Error("launch failed");
+    },
+  }), /launch failed/);
+  equal(process.umask(), original);
+});
+
 test("native and Linux worker launches forward only the transformed environment", () => {
   for (const [options, expected] of [
     [{ args: ["--test-only"], concurrency: 2 }, ["--test-only", "--test-concurrency=2"]],
     [{ linuxParallelism: 2 }, ["--test-concurrency=8"]],
   ]) {
-    const parent = { GIT_SHARD_PROBE: "1", NODE_OPTIONS: "--trace-warnings", KEEP: "yes" };
+    const parent = { GIT_SHARD_PROBE: "1", NODE_OPTIONS: "--trace-warnings", KEEP: "yes", NODE_V8_COVERAGE: "worker" };
     const transform = env => {
-      deepEqual(env, { KEEP: "yes" });
+      deepEqual(env, { KEEP: "yes", NODE_V8_COVERAGE: "worker" });
       return { WORKER: "yes" };
     };
     const capture = (args, { env }) => ({ args, env });

@@ -1,5 +1,5 @@
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
-import { fixtureTest as test } from "./test-shards.mjs";
+import { fixtureTest as test, nestedEnvironment } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -249,7 +249,7 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
       delete selected.PATH;
       selected.Path = env.PATH;
     }
-    const result = f.invoke(helper, selected);
+    const result = f.invoke(helper, nestedEnvironment(selected));
     assert.equal(result.status, 0, result.error ?? result.stderr);
     const children = (await readFile(f.observed, "utf8")).trim().split("\n").map(JSON.parse);
     assert.ok(children.length > 1);
@@ -260,7 +260,7 @@ for (const helper of ["change-guard.mjs", "change-workspace.mjs"]) {
       assert.deepEqual(inheritedChildEnv(child.env, expected), expected);
       assert.deepEqual(child.args.slice(0, 5), ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", f.repo]);
     }
-    const actual = spawnSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], { env: expected, encoding: "utf8" });
+    const actual = spawnSync(process.execPath, ["-e", "process.stdout.write(JSON.stringify(process.env))"], { env: nestedEnvironment(expected), encoding: "utf8" });
     assert.equal(actual.status, 0, actual.stderr);
     assert.deepEqual(inheritedChildEnv(JSON.parse(actual.stdout), expected), expected);
   });

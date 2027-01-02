@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -184,6 +184,17 @@ export function parseFixtureNames(stdout) {
   return names;
 }
 
+// Node copies ambient coverage into even an explicit env unless it has an
+// own key. An undefined value blocks that copy and is omitted at exec.
+export function nestedEnvironment(source = process.env) {
+  const env = { ...source };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === "NODE_V8_COVERAGE") delete env[key];
+  }
+  env.NODE_V8_COVERAGE = undefined;
+  return env;
+}
+
 export function discoverFixtureNames(files, count = 4) {
   const urls = files.map(file => new URL(file, import.meta.url).href);
   const source = `
@@ -249,7 +260,13 @@ export function testChildEnvironment(env, platform = process.platform, exists = 
   return additions.length ? { ...env, [key]: [env[key], ...additions].join(";") } : env;
 }
 
-export function spawnFixtureSync(executable, args, { input, encoding, ...options } = {}) {
+export function spawnFixtureSync(executable, args, options = {}) {
+  // Explicit environment probes must see exactly the requested child keys.
+  return captureFixture(executable, args, options.env == null ? options :
+    { ...options, env: nestedEnvironment(options.env) });
+}
+
+function captureFixture(executable, args, { input, encoding, ...options } = {}) {
   if (process.platform === "win32" && options.env == null) options.env = testChildEnvironment(process.env);
   const nativePython = process.platform === "win32" && executable === "python3";
   const command = nativePython ? "python" : executable;
@@ -276,33 +293,68 @@ export function spawnFixtureSync(executable, args, { input, encoding, ...options
 }
 
 export function execFixtureSync(executable, args, options) {
-  const result = spawnFixtureSync(executable, args, options);
+  // Ordinary CLI executions contribute their own V8 records.
+  const result = captureFixture(executable, args, options);
   if (result.error || result.status !== 0) {
     throw Object.assign(result.error ?? new Error(`Fixture ${executable} exited with ${result.status}: ${result.stderr}`), result);
   }
   return result.stdout;
 }
 
-function scratchRoots() {
+function cleanScratchBase(dir) {
+  accessSync(dir, constants.W_OK | constants.X_OK);
+  const markers = [".git", ".grok", ".opencode", "opencode.json", "opencode.jsonc", ".agents", "AGENTS.md", ".codex", ".mcp.json"];
+  for (let ancestor = dir; ; ancestor = path.dirname(ancestor)) {
+    if (markers.some(name => lstatSync(path.join(ancestor, name), { throwIfNoEntry: false }))) return false;
+    if (path.dirname(ancestor) === ancestor) return true;
+  }
+}
+
+export function preferredScratchRoots(runtime = process.env.XDG_RUNTIME_DIR) {
   const roots = [];
-  if (process.platform === "linux") for (const dir of [process.env.XDG_RUNTIME_DIR, "/dev/shm"]) {
+  if (process.platform !== "linux") return roots;
+  for (const dir of [runtime, "/dev/shm"]) {
     try {
       if (!dir || !path.isAbsolute(dir) || realpathSync(dir) !== dir) continue;
       const stats = statfsSync(dir);
       if (stats.type !== 0x01021994 || stats.bavail * stats.bsize < 1024 ** 3) continue;
-      let ancestor = dir, clean = true;
-      const markers = [".grok", ".opencode", "opencode.json", "opencode.jsonc", ".agents", "AGENTS.md", ".codex", ".mcp.json"];
-      while (true) {
-        if (markers.some(name => existsSync(path.join(ancestor, name)))) { clean = false; break; }
-        const parent = path.dirname(ancestor); if (parent === ancestor) break; ancestor = parent;
-      }
-      if (clean && !roots.includes(dir)) roots.push(dir);
+      if (cleanScratchBase(dir) && !roots.includes(dir)) roots.push(dir);
     } catch { /* unavailable or unsafe tmpfs */ }
   }
-  const fallback = realpathSync(tmpdir());
-  if (!roots.includes(fallback)) roots.push(fallback);
   return roots;
 }
+
+// Native coverage runs need the same clean ancestors as parallel jobs.
+// A sandbox can create a transient .git in the system temp directory.
+function fixtureRoot(attempted) {
+  if (process.platform !== "linux") return privateTemporaryDirectory("st-");
+  const bases = preferredScratchRoots();
+  try { bases.push(realpathSync(tmpdir())); } catch { /* preferred storage can still work */ }
+  for (const base of bases) {
+    if (attempted.has(base)) continue;
+    attempted.add(base);
+    let root;
+    try {
+      if (!cleanScratchBase(base)) continue;
+      root = mkdtempSync(path.join(base, "st-"));
+      const info = lstatSync(root);
+      // Linux can inherit setgid from the parent without granting group access.
+      const mode = info.mode & 0o7777;
+      if (info.isDirectory() && info.uid === process.getuid() &&
+          (mode === 0o700 || mode === 0o2700) && realpathSync(root) === root) return root;
+    } catch { /* try the next base after discarding this attempt */ }
+    // Nothing has been written yet. Never recurse into an unverified root.
+    if (root) {
+      const rejected = lstatSync(root, { throwIfNoEntry: false });
+      if (rejected?.isDirectory()) rmdirSync(root);
+      else if (rejected?.isSymbolicLink()) rmSync(root);
+      else if (rejected) throw new Error("Unexpected scratch entry");
+    }
+  }
+  throw new Error("No writable private scratch directory");
+}
+
+const workerSetup = 'if (process.platform !== "win32") process.umask(process.umask() | 0o022);';
 
 export function testFiles(filenames, root, timings, parallelism) {
   const weight = new Map([
@@ -360,8 +412,9 @@ export function testFiles(filenames, root, timings, parallelism) {
     };
     const wrapper = path.join(scratch, name);
     writeFileSync(wrapper, [
-      // Preserve the native test reporter's parent/child protocol.
-      'for (const key of Object.keys(process.env)) if (key !== "NODE_TEST_CONTEXT") delete process.env[key];',
+      workerSetup,
+      // Keep the reporter protocol and V8 collection for nested CLIs.
+      'for (const key of Object.keys(process.env)) if (!["NODE_TEST_CONTEXT", "NODE_V8_COVERAGE"].includes(key)) delete process.env[key];',
       `Object.assign(process.env, ${JSON.stringify(env)});`,
       ...recordTiming(timings, name, wrapper),
       ...(sharded ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index, count })};`] : []),
@@ -474,13 +527,13 @@ export function shardedFixtureJobs(filenames, platform, concurrency) {
   return jobs.sort((a, b) => b.duration - a.duration || a.name.localeCompare(b.name) || a.shard - b.shard);
 }
 
-async function runNativeFixtures(filenames, args, { serial = false, sharded = false, timings, childEnvironment } = {}) {
-  const root = privateTemporaryDirectory("st-");
+async function runNativeFixtures(filenames, args, { serial = false, sharded = false, timings, childEnvironment, attempted } = {}) {
+  const root = fixtureRoot(attempted);
   try {
     const config = path.join(root, "gitconfig");
     const templates = path.join(root, "templates");
-    writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n");
-    mkdirSync(templates);
+    writeFileSync(config, "[core]\n\tautocrlf = false\n\tlongpaths = true\n", { mode: 0o600, flag: "wx" });
+    mkdirSync(templates, { mode: 0o700 });
     let fixtureCacheReady = true;
     if (sharded && process.platform === "win32" && filenames.some(name => windowsReviewSuites.has(name))) {
       const { prewarmWindowsReviewFixture } = await import("./review-direct-fixture.mjs");
@@ -497,10 +550,7 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       const temp = path.join(fixture, "tmp");
       const localAppData = path.join(home, "appdata-local");
       const appData = path.join(home, "appdata-roaming");
-      mkdirSync(home, { recursive: true });
-      mkdirSync(temp);
-      mkdirSync(localAppData);
-      mkdirSync(appData);
+      for (const dir of [fixture, home, temp, localAppData, appData]) mkdirSync(dir, { mode: 0o700 });
       const env = {
         HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "config"),
         LOCALAPPDATA: localAppData, APPDATA: appData,
@@ -511,13 +561,14 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
       };
       const file = path.join(root, ordinal + "-" + name);
       writeFileSync(file, [
+        workerSetup,
         `Object.assign(process.env, ${JSON.stringify(env)});`,
         ...recordTiming(timings, name, file),
         ...(count > 1 ? [`globalThis[Symbol.for(${JSON.stringify(Symbol.keyFor(shardKey))})] = ${JSON.stringify({ index: shard, count })};`] : []),
         `await import(${JSON.stringify(pathToFileURL(path.join(directory, name)).href)});`,
         ...(count > 1 ? [`(await import(${JSON.stringify(import.meta.url)})).registerFixtureShard();`] : []),
         "",
-      ].join("\n"));
+      ].join("\n"), { mode: 0o600, flag: "wx" });
       return file;
     });
     const status = await runFixtureWorkers(wrappers, childEnvironment, { args, concurrency });
@@ -529,18 +580,17 @@ async function runNativeFixtures(filenames, args, { serial = false, sharded = fa
   }
 }
 
-function prepareLinuxFixtures(filenames, timings, parallelism) {
+export function checkLinuxTools() {
+  accessSync("/usr/bin/git", constants.X_OK);
+  accessSync("/usr/bin/python3", constants.X_OK);
+}
+
+function prepareLinuxFixtures(filenames, timings, parallelism, attempted) {
   let root;
   try {
-    accessSync("/usr/bin/git", constants.X_OK);
-    accessSync("/usr/bin/python3", constants.X_OK);
-    for (const base of scratchRoots()) { try { root = mkdtempSync(path.join(base, "st-")); break; } catch { /* try next writable base */ } }
-    if (!root) throw new Error("No writable private scratch directory");
+    checkLinuxTools();
+    root = fixtureRoot(attempted);
     mkdirSync(path.join(root, "git-templates"), { mode: 0o700 });
-    const info = lstatSync(root);
-    if (info.uid !== process.getuid() || (info.mode & 0o777) !== 0o700) {
-      throw new Error("Fixture shard directory is not owner-private");
-    }
     // Node sorts file paths, so ordinal wrapper paths preserve the job order.
     return {
       root, files: testFiles(filenames, root, timings, parallelism),
@@ -555,20 +605,39 @@ function prepareLinuxFixtures(filenames, timings, parallelism) {
   }
 }
 
-export async function runTestFiles(filenames, args = [], {
+// The mask belongs to the process. Concurrent launches share one saved value.
+let activeLaunches = 0;
+let originalMask;
+
+export async function runTestFiles(filenames, args = [], options = {}) {
+  if (process.platform === "win32") return dispatchTests(filenames, args, options);
+  if (activeLaunches === 0) {
+    originalMask = process.umask();
+    process.umask(originalMask | 0o022);
+  }
+  activeLaunches++;
+  try {
+    return await dispatchTests(filenames, args, options);
+  } finally {
+    if (--activeLaunches === 0) process.umask(originalMask);
+  }
+}
+
+async function dispatchTests(filenames, args, {
   childEnvironment = env => env,
   serial = false, portable = false, timings: reportTimings = process.env.TEST_SHARD_TIMINGS === "1",
   platform = process.platform, parallelism = availableParallelism(),
   prepareLinux = prepareLinuxFixtures, runWorkers = runFixtureWorkers, runNative = runNativeFixtures,
 } = {}) {
   const timings = reportTimings ? new Map([...filenames].sort().map(name => [name, []])) : undefined;
-  const native = (sharded = false) => runNative(filenames, args, { serial, sharded, timings, childEnvironment });
+  const attempted = new Set();
+  const native = (sharded = false) => runNative(filenames, args, { serial, sharded, timings, childEnvironment, attempted });
   if (portable || serial || args.length || parallelism < 2) return native();
   if (platform !== "linux") return native(true);
 
   let fixtures;
   try {
-    fixtures = prepareLinux(filenames, timings, parallelism);
+    fixtures = prepareLinux(filenames, timings, parallelism, attempted);
   } catch (error) {
     process.stderr.write(`Using unsharded fixtures. ${error.message}\n`);
     for (const files of timings?.values() ?? []) files.length = 0;

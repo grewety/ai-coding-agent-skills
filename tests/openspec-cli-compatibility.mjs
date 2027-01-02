@@ -1,5 +1,6 @@
 // Opt-in real upstream probe. The credential-minimized child environment is not an OS sandbox.
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
+import { nestedEnvironment } from "./test-shards.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -231,7 +232,7 @@ async function main() {
     let result;
     try {
       result = spawnSync(executable, argv, {
-        cwd, env, stdio: [stdin.fd, stdoutFile.fd, stderrFile.fd],
+        cwd, env: nestedEnvironment(env), stdio: [stdin.fd, stdoutFile.fd, stderrFile.fd],
         timeout, killSignal: "SIGKILL",
       });
       await emit({ command, status: result.status, signal: result.signal, error: result.error?.message });
