@@ -53,7 +53,7 @@ Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skil
 
 ## Try Your First Change
 
-After the [60-second check](#environment-setup), try the [delivery workflow](docs/openspec-workflow.md) in a sandbox. Pick an unlinked guide like `docs/install.md`.
+After the [60-second check](#environment-setup), try [delivery workflow](docs/openspec-workflow.md) in a sandbox (e.g. an unlinked `docs/install.md`).
 
 1. **Propose.** Ask: “Draft only, using `/openspec-propose link-install-guide`. Add one README link to the installation guide and preserve existing links. No remote writes.” Review files, acceptance test and limits. Use the full change name for `FULL_NAME`.
 2. **Apply.** `/openspec-next inspect FULL_NAME` shows read-only status. After planning, approval and a local grant, `/openspec-delivery FULL_NAME` authorizes bounded local work including setup and commits. The Driver uses `openspec-apply-change`, checks that the link test fails, adds the link and reruns the checks.
@@ -97,7 +97,7 @@ The `delivery-operations` bundle is 1.72.0, wiki sync is 1.52.0, and Supervisor 
 
 One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
-[Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
+[Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) needs a signed single-use grant and qualified Linux host; intake never runs contributed code.
 
 ## Start a delivery wiki
 
@@ -110,7 +110,7 @@ One authorized `wave-train` request covers eligible waves within its limits. Sup
 <details>
 <summary>Inspect and install via npm, shell or PowerShell</summary>
 
-Use Node 22+ and Git. Published Pages and npm installers preview the vault before requesting write access.
+Use Node 22+ and Git. Pages and npm installers preview before write access.
 
 ```sh
 curl -fsSL https://grewety.github.io/ai-coding-agent-skills/install.sh | sh
@@ -157,7 +157,7 @@ test -n "$wiki_tmp" && sh "$wiki_tmp/install.sh"
 if ($installer) { & $installer }
 ```
 
-See [shared vault delivery](docs/delivery-operations.md#shared-vault-delivery) for native inbox writes and signed wave closeout.
+See [shared vault delivery](docs/delivery-operations.md#shared-vault-delivery) for inbox writes and signed closeout.
 
 Register with `project-add`. Check the vault with `doctor` and local state with `reconcile`. See the [bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md) for flags, pinned releases, package verification and upgrades.
 
