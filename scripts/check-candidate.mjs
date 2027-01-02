@@ -14,8 +14,9 @@ import { parse as parseYaml } from "yaml";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import {
+  adviseScriptLength, packagedScriptPath, scriptExtension,
   checkArchiveProjection as checkProjectedArchive, checkByteCaps as checkSizes, checkDocTestPaths as checkGuideTestPaths,
-  adviseScriptLength, checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
+  checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
 } from "./check-candidate-contracts.mjs";
 import { firstUndeclaredIdentifier } from "./script-static-scope.mjs";
 import { checkModifiedSpecSemantics } from "./spec-semantic-lint.mjs";
@@ -160,7 +161,7 @@ export function checkRecursiveCleanupRetries(repo, report, now, readScript = scr
   return scanRecursiveCleanup(repo, report, async name => (await readScript(name)).toString("utf8"), now);
 }
 
-export async function inspectPackages(repo, packages, { record, fail, warn }, readScript = scriptReader(repo)) {
+export async function inspectPackages(repo, packages, { record, fail, warn, deferLineWarnings = false }, readScript = scriptReader(repo)) {
   const copies = new Map();
   const inventories = new Map();
   // These documented commands explicitly select a separate installed companion.
@@ -181,7 +182,8 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
     const cap = (file, size, maximum, headroom, unit) => {
       const message = `${file}: ${size}/${maximum} ${unit}`;
       if (size > maximum) fail(message);
-      else if (size >= headroom) warn(message);
+      else if (size >= headroom) warn(unit === "files" || file.includes("/scripts/")
+        ? `${message} (headroom warning at ${headroom}; consider splitting by domain)` : message);
     };
     const skillBytes = read(repo, label("SKILL.md"), null);
     const skill = skillBytes.toString("utf8");
@@ -189,28 +191,29 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
     record({ skill: name, files: files.size, skillChars: skill.length, skillBytes: skillBytes.length, skillMdLines });
     cap(label("SKILL.md"), skillBytes.length, limits.skillMdMaxBytes, limits.skillMdWarnBytes, "bytes");
     cap(label("SKILL.md"), skillMdLines, limits.skillMdMaxLines, limits.skillMdMaxLines, "lines");
-    const expanded = limits.expandedPackages.includes(name);
-    const scriptMaximum = expanded ? limits.scriptMaxBytes : limits.defaultScriptMaxBytes;
-    const scriptWarning = expanded ? limits.scriptWarnBytes : limits.defaultScriptWarnBytes;
     cap(prefix, files.size, packageFileMaximum(name), limits.packageFileWarn, "files");
     if (name === reviewer) {
-      cap(label("SKILL.md"), skill.length, limits.reviewerSkillMaxChars, limits.reviewerSkillWarnChars, "characters");
       const adapters = read(repo, label("references/terminal-adapters.md"));
       const herdr = /<a id="herdr"><\/a>([\s\S]*?)<a id="openspec"><\/a>/.exec(adapters);
       if (!herdr) fail(`${prefix}: missing bounded Herdr section`);
-      else cap(label("references/terminal-adapters.md#herdr"), herdr[1].length,
-        limits.reviewerSkillMaxChars, limits.reviewerSkillWarnChars, "characters");
     }
     for (const file of files) {
-      const script = file.endsWith(".mjs");
-      if (file.startsWith("scripts/") && (script || expanded)) {
-        cap(label(file), statSync(path.join(directory, file)).size, scriptMaximum, scriptWarning, "bytes");
+      const script = scriptExtension.test(file);
+      const packagedScript = packagedScriptPath.test(file);
+      if (packagedScript) {
+        const info = lstatSync(path.join(directory, file));
+        if (!info.isFile()) { fail(label(file) + ": expected a regular file"); continue; }
+        cap(label(file), info.size, limits.scriptMaxBytes, limits.scriptWarnBytes, "bytes");
       }
       const guide = file === "SKILL.md" || /^references\/.*\.md$/.test(file);
       if (!script && !guide) continue;
-      const bytes = script ? await readScript(label(file)) : undefined;
+      let bytes;
+      if (script) {
+        try { bytes = await readScript(label(file)); } catch { fail(`${label(file)}: unable to read script`); continue; }
+        if (bytes === null || bytes === undefined) { fail(`${label(file)}: unable to read script`); continue; }
+      }
       const source = bytes?.toString("utf8") ?? (file === "SKILL.md" ? skill : read(repo, label(file)));
-      if (rootScript.test(file)) adviseScriptLength(label(file), source, warn);
+      if (!deferLineWarnings && script && packagedScript) adviseScriptLength(label(file), source, warn);
       const references = guide
         ? [...source.matchAll(/(?<![\w/.-])((?:\.{1,2}\/)*scripts\/[\w./-]+\.mjs)\b/g)]
           .map(([, target]) => target.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)) : target)
@@ -221,7 +224,7 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
         const companionTarget = target.startsWith(`../${owner}/`) ? target.slice(owner.length + 4) : target;
         if (!inventories.get(owner)?.has(companionTarget)) fail(`${label(file)} references missing package script ${target}`);
       }
-      if (!file.startsWith("scripts/") || !script) continue;
+      if (!file.startsWith("scripts/") || !file.endsWith(".mjs")) continue;
       const basename = path.posix.basename(file);
       if (!sharedScripts.includes(basename)) continue;
       const first = copies.get(basename);
@@ -310,12 +313,24 @@ function resolveBase(repo, base, timeout) {
   return sha;
 }
 
-async function checkScriptStaticScope(packages, fail, readScript) {
+async function checkScriptStaticScope(repo, packages, fail, readScript) {
   const start = performance.now();
   let files = 0;
+  const rootScripts = path.join(repo, "scripts");
+  const rootInventory = lstatSync(rootScripts, { throwIfNoEntry: false })?.isDirectory() ? filesBelow(rootScripts) : [];
+  for (const file of rootInventory.filter(file => /\.(?:mjs|cjs|js)$/i.test(file))) {
+    const name = `scripts/${file}`;
+    files++;
+    try {
+      const found = firstUndeclaredIdentifier((await readScript(name)).toString("utf8"));
+      if (found) fail(`${name}:${found.line}: Undeclared identifier '${found.name}'`);
+    } catch (error) {
+      fail(`${name}: ${error.message}`);
+    }
+  }
   for (const { relativePath, files: inventory } of packages) {
     for (const file of inventory) {
-      if (!file.startsWith("scripts/") || !file.endsWith(".mjs")) continue;
+      if (!file.startsWith("scripts/") || !/\.(?:mjs|cjs|js)$/i.test(file)) continue;
       const name = `skills/${posix(relativePath)}/${file}`;
       files++;
       try {
@@ -325,7 +340,6 @@ async function checkScriptStaticScope(packages, fail, readScript) {
       } catch (error) {
         fail(`${name}: ${error.message}`);
       }
-      return;
     }
   }
   return { files, durationMs: Math.round(performance.now() - start) };
@@ -627,8 +641,9 @@ async function checkHermes(repo, base, scratch, output, built, timeout) {
   return { addedFindings: 0 };
 }
 
-export function checkByteCaps(repo, report) {
-  return checkSizes(repo, report, read);
+export function checkByteCaps(repo, report, readImpl = read, packagesInspected = false,
+  readScript = async name => readImpl(repo, name, null)) {
+  return checkSizes(repo, report, readImpl, packagesInspected, readScript);
 }
 
 export function checkStaticContracts(repo, fail) {
@@ -695,11 +710,12 @@ export async function checkCandidate({
     let packagesInspected = false;
     await check("packages", async (report) => {
       packages = await discoverSkillPackages({ root: repo });
-      await inspectPackages(repo, packages, report, readScript);
+      // The full gate attributes line advisories to byte_caps for both root and packaged scripts.
+      await inspectPackages(repo, packages, { ...report, deferLineWarnings: true }, readScript);
       packagesInspected = true;
     });
     if (packages) {
-      await check("script_static_scope", ({ fail }) => checkScriptStaticScope(packages, fail, readScript));
+      await check("script_static_scope", ({ fail }) => checkScriptStaticScope(repo, packages, fail, readScript));
       if (checks.at(-1).status === "failed") return result();
       await check("versions", ({ fail }) => checkVersions(repo, packages, fail));
     }
@@ -708,17 +724,12 @@ export async function checkCandidate({
     await check("script_sast_sinks", report =>
       checkScriptSinks(repo, revision, timeoutMs, report, { readScript, git, list }, changed()));
     await check("byte_caps", async report => {
-      checkSizes(repo, report, read, packagesInspected);
+      await checkSizes(repo, report, read, packagesInspected, readScript);
       if (lstatSync(safePath(repo, "README.md"), { throwIfNoEntry: false })?.isFile()) {
         const bytes = read(repo, "README.md", null).length;
         if (bytes >= limits.readmeWarnBytes) {
           report.warn(`README.md: ${bytes} bytes (headroom warning at ${limits.readmeWarnBytes})`);
         }
-      }
-      const entries = readdirSync(path.join(repo, "scripts"), { withFileTypes: true });
-      const scripts = entries.filter(entry => entry.isFile() && entry.name.endsWith(".mjs"));
-      for (const name of scripts.map(entry => "scripts/" + entry.name).sort()) {
-        adviseScriptLength(name, (await readScript(name)).toString("utf8"), report.warn);
       }
     });
     await check("main_spec_edits", ({ fail }) => checkMainSpecEdits(repo, changed().paths, revision, timeoutMs, fail));

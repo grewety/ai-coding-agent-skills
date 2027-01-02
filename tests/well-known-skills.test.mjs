@@ -55,18 +55,19 @@ test("well-known build publishes every skill and all advertised files", async ()
       for (const file of skill.files) {
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
-        if (file.startsWith("scripts/") &&
-            limits.expandedPackages.includes(skill.name)) {
+        if (file.startsWith("scripts/")) {
           assert.ok(info.size <= limits.scriptMaxBytes, `${skill.name}/${file} is ${info.size} bytes (limit ${limits.scriptMaxBytes})`);
         }
       }
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
+      const lines = source ? source.split(/\r\n?|\n/).length - Number(/[\r\n]$/.test(source)) : 0;
+      assert.ok(Buffer.byteLength(source, "utf8") <= limits.skillMdMaxBytes, skill.name);
+      assert.ok(lines <= limits.skillMdMaxLines, skill.name);
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
       if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.34.3");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.6");
       if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.44.5");
-      if (skill.name === "autonomous-implementation-review") assert.ok(source.length <= limits.reviewerDistributionMaxChars, `SKILL.md is ${source.length} characters`);
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
         assert.deepEqual(await readFile(path.join(endpoint, skill.name, file)), await readFile(path.join(root, "skills", category, skill.name, file)));

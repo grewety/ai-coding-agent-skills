@@ -34,7 +34,7 @@ export function filesBelow(directory, prefix = "") {
 }
 
 export function packageFileMaximum(name) {
-  return limits.expandedPackages.includes(name) ? limits.packageFileMax : limits.defaultPackageFileMax;
+  return limits.packageFileMax;
 }
 
 // macOS /usr/bin/python3 can be 3.9. realpath gained the strict keyword in 3.10.
@@ -149,35 +149,39 @@ export function adviseScriptLength(name, source, warn) {
   }
 }
 
-export function checkByteCaps(repo, report, read, packagesInspected = false) {
+export const packagedScriptPath = /(?:^|\/)scripts\//;
+export const scriptExtension = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
+
+export async function checkByteCaps(repo, report, read, packagesInspected = false, readScript = async name => read(repo, name, null)) {
   const { fail, warn } = report;
   checkInstructions(repo, report, read);
-  const directories = [
-    ["scripts", /^[^/]+\.mjs$/, Infinity, limits.defaultScriptWarnBytes],
-    ["openspec/specs", /\/spec\.md$/, limits.specMaxBytes, limits.specWarnBytes],
-  ];
-  // Standalone byte checks still cover scripts when package discovery is unavailable.
-  const skills = path.join(repo, "skills");
-  if (!packagesInspected && lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) {
-    const categories = readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory());
-    for (const category of categories.map(entry => entry.name).sort()) {
-      for (const name of limits.expandedPackages) {
-        const directory = `skills/${category}/${name}`;
-        if (!lstatSync(path.join(repo, directory), { throwIfNoEntry: false })?.isDirectory()) continue;
-        directories.push([directory + "/scripts", /./, limits.scriptMaxBytes, limits.scriptWarnBytes]);
-      }
-    }
-  }
-  for (const [directory, pattern, maximum, headroom] of directories) {
+  for (const directory of ["skills", "scripts", "openspec/specs"]) {
     const root = path.join(repo, directory);
     const entry = lstatSync(root, { throwIfNoEntry: false });
-    if (directory.startsWith("skills/") && !entry) continue;
+    const packaged = directory === "skills";
+    const spec = directory === "openspec/specs";
+    if (packaged && !entry) continue;
     if (!entry?.isDirectory()) throw new Error("Expected a repository directory: " + directory);
-    for (const file of filesBelow(root).filter(file => pattern.test(file))) {
-      const name = `${directory}/${file}`;
-      const size = lstatSync(path.join(repo, name)).size;
-      if (size > maximum) fail(`${name}: ${size}/${maximum} bytes`);
-      else if (size >= headroom) warn(`${name}: ${size} bytes (headroom warning at ${headroom})`);
+    const maximum = spec ? limits.specMaxBytes : limits.scriptMaxBytes;
+    const headroom = spec ? limits.specWarnBytes : limits.scriptWarnBytes;
+    const advice = spec ? "consider splitting the capability by domain" : "consider splitting by domain";
+    for (const file of filesBelow(root)) {
+      if (packaged && !packagedScriptPath.test(file)) continue;
+      if (spec && !/\/spec\.md$/.test(file)) continue;
+      if (directory === "scripts" && !scriptExtension.test(file)) continue;
+      const name = directory + "/" + file;
+      const info = lstatSync(path.join(repo, name));
+      if (!info.isFile()) { fail(name + ": expected a regular file"); continue; }
+      if (!packaged || !packagesInspected) {
+        const size = info.size;
+        if (size > maximum) fail(name + ": " + size + "/" + maximum + " bytes");
+        else if (size >= headroom) warn(name + ": " + size + " bytes (headroom warning at " + headroom + "); " + advice);
+      }
+      if (spec || !scriptExtension.test(file)) continue;
+      let bytes;
+      try { bytes = await readScript(name); } catch { fail(name + ": unable to read script"); continue; }
+      if (bytes == null) { fail(name + ": unable to read script"); continue; }
+      adviseScriptLength(name, bytes.toString("utf8"), warn);
     }
   }
 }
@@ -200,7 +204,7 @@ export function checkArchiveProjection(repo, { record, fail, warn }, read) {
       return false;
     }
     if (projectedBytes >= limits.specWarnBytes) {
-      warn(message + " (" + limits.specWarnBytes.toLocaleString("en-US") + "-byte headroom threshold)");
+      warn(message + " (" + limits.specWarnBytes.toLocaleString("en-US") + "-byte headroom threshold; consider splitting the capability by domain)");
     }
     return true;
   };

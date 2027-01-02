@@ -2,8 +2,8 @@
 import limits from "./limits.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  closeSync, constants, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync,
+import fs, {
+  closeSync, constants, lstatSync, openSync, readdirSync, realpathSync, renameSync, statSync,
   unlinkSync, writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -132,9 +132,38 @@ function replaceFile(repo, file, source, mode) {
   }
 }
 
+export function readPromotedSpec(file, name, io = fs) {
+  const info = checkedPath(file, { allowMissing: true });
+  if (!info) return null; // Removed specs have no postimage.
+  if (!info.isFile() || info.nlink !== 1) throw new Error(`Expected a spec file: ${name}`);
+  const fd = io.openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+  try {
+    const opened = io.fstatSync(fd);
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== info.dev || opened.ino !== info.ino) {
+      throw new Error(`Spec file changed during archive: ${name}`);
+    }
+    const bytes = Buffer.alloc(specLimit + 1);
+    let used = 0;
+    while (used < bytes.length) {
+      const count = io.readSync(fd, bytes, used, bytes.length - used, null);
+      if (!count) break;
+      used += count;
+    }
+    if (used > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes`);
+    const after = io.fstatSync(fd);
+    if (used !== opened.size || after.size !== used || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) {
+      throw new Error(`Spec changed during read: ${name}`);
+    }
+    return { rawBytes: bytes.subarray(0, used), mode: opened.mode };
+  } finally {
+    io.closeSync(fd);
+  }
+}
+
 function repairPromotedSpecs(repo, head, changes, stringify) {
   const tracked = new Set(git(repo, "ls-tree", "-r", "--name-only", "-z", head, "--", "openspec/specs").split("\0"));
   const repairs = [];
+  const measured = new Map();
   for (const name of new Set(changes)) {
     const spec = specPath.exec(name);
     if (!spec) continue;
@@ -142,18 +171,26 @@ function repairPromotedSpecs(repo, head, changes, stringify) {
     if (!validCapabilityPath(capability)) throw new Error(`Invalid capability path: ${name}`);
     const file = path.resolve(repo, name);
     if (!within(path.join(repo, "openspec", "specs"), file)) throw new Error(`Unsafe spec path: ${name}`);
-    const info = checkedPath(file, { allowMissing: true });
-    if (!info) continue; // Removed specs have no postimage.
-    if (!info.isFile()) throw new Error(`Expected a spec file: ${name}`);
-    if (info.size > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes`);
-    if (tracked.has(name)) continue;
-    const source = decoder.decode(readFileSync(file));
+    const postimage = readPromotedSpec(file, name);
+    if (!postimage) continue;
+    const { rawBytes, mode } = postimage;
+    const source = decoder.decode(rawBytes);
+    if (tracked.has(name)) {
+      measured.set(name, { before: rawBytes.length, after: rawBytes.length });
+      continue;
+    }
     const repaired = promotedSource(source, capability, stringify);
-    if (Buffer.byteLength(repaired) > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes with metadata`);
-    if (repaired !== source) repairs.push({ name, file, repaired, mode: info.mode });
+    const repairedBytes = Buffer.byteLength(repaired, "utf8");
+    if (repairedBytes > specLimit) throw new Error(`${name} exceeds ${specLimit} bytes with metadata`);
+    measured.set(name, { before: rawBytes.length, after: repairedBytes });
+    if (repaired !== source) repairs.push({ name, file, repaired, mode });
   }
   for (const { file, repaired, mode } of repairs) replaceFile(repo, file, repaired, mode);
-  return repairs.map(({ name }) => name).sort();
+  const warnings = [...measured].flatMap(([name, sizes]) => {
+    const value = Math.max(sizes.before, sizes.after);
+    return value >= limits.specWarnBytes ? [{ spec: name, bytes: value, threshold: limits.specWarnBytes }] : [];
+  }).sort((a, b) => a.spec.localeCompare(b.spec));
+  return { repaired: repairs.map(({ name }) => name).sort(), warnings };
 }
 
 export async function archiveChanges({
@@ -184,11 +221,11 @@ export async function archiveChanges({
       assertArchived(openspec, id);
     }
   }
-  const repaired = repairPromotedSpecs(repo, head, changes, stringify);
+  const { repaired, warnings } = repairPromotedSpecs(repo, head, changes, stringify);
   if (!skipOpenSpecCli) await runOpenSpec(["validate", "--all", "--strict"], repo);
   await validateMetadata({ root: repo, requireIssue: true });
   scopedChanges(repo, head);
-  return { ok: true, changeIds, repaired, skippedOpenSpecCli: skipOpenSpecCli };
+  return { ok: true, changeIds, repaired, skippedOpenSpecCli: skipOpenSpecCli, warnings };
 }
 
 async function main(args) {
@@ -210,6 +247,9 @@ async function main(args) {
   console.log(values.json ? JSON.stringify(result) : result.skippedOpenSpecCli
     ? "Validated the existing OpenSpec diff"
     : `Archived and validated: ${result.changeIds.join(", ")}`);
+  if (!values.json) for (const warning of result.warnings) {
+    console.error(`${warning.spec}: ${warning.bytes} UTF-8 bytes (headroom warning at ${warning.threshold}); consider splitting the capability by domain`);
+  }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

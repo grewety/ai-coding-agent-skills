@@ -32,6 +32,7 @@ const clients = ["claude", "codex", "agy"];
 const clean = hash(Buffer.alloc(0));
 const packageFiles = /^(?:assets|examples|references|scripts|templates)\//;
 const scriptFile = /(?:^|\/)scripts\/|\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
+const scriptInventoryFile = /(?:^|\/)scripts\/.*\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
 const maxInput = 256 * 1024;
 const maxPrompt = 1024 * 1024;
 const packagedTimeoutMs = 600000;
@@ -110,9 +111,20 @@ export function buildPreDigest(read, { base, head, candidateCheck = null }) {
     const version = frontmatter ? parseYaml(frontmatter[1])?.version : undefined;
     const fileCount = 1 + names.filter((name) => name.startsWith(prefix) &&
       packageFiles.test(name.slice(prefix.length))).length;
+    const skillBytes = Buffer.byteLength(source, "utf8");
+    const skillLines = physicalLines(source);
+    const skillMdStatus = skillBytes > limits.skillMdMaxBytes || skillLines > limits.skillMdMaxLines ? "over-limit" :
+      skillBytes >= limits.skillMdWarnBytes || skillLines >= limits.skillMdMaxLines ? "warning" : "clear";
+    const skillMdWarnings = [
+      ...(skillBytes >= limits.skillMdWarnBytes ? [{ kind: "skill-md-bytes", value: skillBytes,
+        threshold: limits.skillMdWarnBytes, unit: "bytes" }] : []),
+      ...(skillLines >= limits.skillMdMaxLines ? [{ kind: "skill-md-lines", value: skillLines,
+        threshold: limits.skillMdMaxLines, unit: "lines" }] : []),
+    ];
     return { path: directory, version: typeof version === "string" ? version : null,
       fileCount, withinFileLimit: fileCount <= packageFileMaximum(path.posix.basename(directory)),
-      skillMdCharacters: [...source].length, skillMdLines: physicalLines(source) };
+      skillMdCharacters: [...source].length, skillMdBytes: skillBytes, skillMdLines: skillLines,
+      skillMdMaxBytes: limits.skillMdMaxBytes, skillMdMaxLines: limits.skillMdMaxLines, skillMdStatus, skillMdWarnings };
   });
   const manifest = ".claude-plugin/marketplace.json";
   const plugins = blobs.has(manifest) ? json(contents(manifest)).plugins : [];
@@ -125,6 +137,10 @@ export function buildPreDigest(read, { base, head, candidateCheck = null }) {
     }),
   }));
   const sizes = (files) => files.map((name) => ({ path: name, bytes: blobs.get(name)?.bytes ?? null }));
+  const scriptSizeChecks = sizes(names.filter((name) => scriptInventoryFile.test(name))).map((entry) => ({ ...entry,
+    warningBytes: limits.scriptWarnBytes, maxBytes: limits.scriptMaxBytes,
+    status: entry.bytes === null ? "unavailable" : entry.bytes > limits.scriptMaxBytes ? "over-limit" :
+      entry.bytes >= limits.scriptWarnBytes ? "warning" : "clear" }));
   return {
     base, head, ...diff, skills, marketplace,
     instructionSymlinks,
@@ -133,6 +149,8 @@ export function buildPreDigest(read, { base, head, candidateCheck = null }) {
     agentsChains: instructionChains(blobs, (a, b) => blobs.get(a).oid === blobs.get(b).oid),
     skillMdMaxLines: limits.skillMdMaxLines,
     changedScriptSizes: sizes(diff.changedFiles.filter((name) => scriptFile.test(name))),
+    scriptSizeChecks,
+    scriptLineAdvisory: { threshold: limits.scriptMaxLines, source: "candidate-gate" },
     specSizes: sizes(names.filter((name) => name.startsWith("openspec/specs/"))),
     candidateCheck,
   };
