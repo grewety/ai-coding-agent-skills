@@ -1,5 +1,5 @@
 import { replaceProjects } from "./local-config.mjs";
-import { installRuntime, mergeRecordsRoot } from "./wiki-runtime.mjs";
+import { installRuntime, mergeRecordsRoot, unchanged } from "./wiki-runtime.mjs";
 import { readBytes } from "./record-io.mjs";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 import { mergeTarget, projectNames, lanes, parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
 import { starterDocuments, text, memoryExample } from "./wiki-help.mjs";
 import { checkVault } from "./wiki-check.mjs";
-import { boundRepository, git, mergeStoreOptions, resolveStore, nodeInfo, privateSafe, readBindingDocument, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
-
 import {
-  canonicalBaseline, ownershipPath, parseBaselineGeneration, parseRuntimeOwnership, runtimeNames, scriptNames,
+  boundRepository, canonicalBaseline, git, mergeStoreOptions, nodeInfo, ownershipPath, parseBaselineGeneration,
+  parseRuntimeOwnership, privateSafe, readBindingDocument, readBindings, resolveStore, runtimeNames, safeTarget,
+  sameNode, scriptNames, verifiedProjectBinding, verifyRoot,
 } from "./scaffold-paths.mjs";
 
 export { parseBaselineGeneration, parseRuntimeOwnership, canonicalBaseline, boundRepositoryState, portableAbsolute, privateSafe, readBindings, validateProject, verifyBoundRepository } from "./scaffold-paths.mjs";
@@ -21,7 +21,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.51.0";
+const skillVersion = "1.52.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -313,6 +313,11 @@ export function acquireScaffoldLock(root) {
   };
 }
 
+export function createPrivateMarker(root, rootIdentity, name, verify) {
+  if (!/^[a-z][a-z0-9.-]*$/.test(name)) throw new Error("Invalid marker name");
+  return createFile(root, rootIdentity, name, null, verify);
+}
+
 function createFile(root, rootIdentity, name, bytes, beforeWrite) {
   assertDirectory(root, rootIdentity);
   const parents = [[root, rootIdentity]];
@@ -327,19 +332,30 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
     parent = directory;
   }
   const target = safeTarget(root, name);
-  const mode = name.startsWith("_meta/") || name === "local.md" ? 0o600 : name.startsWith(".githooks/pre-commit") ? 0o755 : 0o644;
-  let fd;
+  const mode = bytes === null || name.startsWith("_meta/") || name === "local.md" ? 0o600 : name.startsWith(".githooks/pre-commit") ? 0o755 : 0o644;
+  let fd, opened;
   try {
     fd = openSync(target, "wx", mode);
   } catch (error) {
+    if (bytes === null && error.code === "EEXIST") return false;
     if (error.code === "EEXIST") throw new Error(`File changed at creation: ${name}`);
     throw error;
   }
   try {
+    opened = fstatSync(fd, { bigint: true });
     for (const [directory, info] of parents) assertDirectory(directory, info);
-    if (!sameNode(nodeInfo(target), fstatSync(fd, { bigint: true }))) throw new Error(`File changed at creation: ${name}`);
-    beforeWrite();
+    if (!sameNode(nodeInfo(target), opened)) throw new Error(`File changed at creation: ${name}`);
+    beforeWrite(opened);
+    if (bytes === null) return true;
     writeFileSync(fd, bytes);
+  } catch (error) {
+    if (bytes !== null || !opened) throw error;
+    try {
+      for (const [directory, info] of parents) assertDirectory(directory, info);
+      const current = nodeInfo(target); // lstatSync and fstatSync both use { bigint: true } for size and timestamps.
+      if (current?.isFile() && current.size === 0n && unchanged(opened, current)) unlinkSync(target);
+    } catch { /* Preserve the verification failure. */ }
+    throw error;
   } finally {
     closeSync(fd);
   }

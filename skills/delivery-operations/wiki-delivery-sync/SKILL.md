@@ -1,7 +1,7 @@
 ---
 name: wiki-delivery-sync
 description: Route OpenSpec briefs and archive verified wiki releases.
-version: 1.51.0
+version: 1.52.0
 ---
 
 # Maintain a Markdown delivery wiki
@@ -64,6 +64,13 @@ even without Next briefs. Hold on errors. Preserve empty or ignored stubs and ve
 Follow [wave selection and rotation](references/wave-friction.md#select-a-driver-wave)
 for readiness, portfolio limits, dependencies and overlap.
 Run `node scripts/wiki.mjs wave-plan --project <name> --json` in the verified vault.
+Use `train-pause` or `train-resume` with `--vault <dir> --project <name> [--records-root <dir>] [--json]` on the runner host.
+Use canonical absolute paths without trailing separators for `--vault` and `--records-root`.
+Pause creates `wave-train.pause` even with a broken grant. Resume clears the verified grant marker first, then the standard marker.
+Check fleet again after errors. Resume leaves an absent default uninitialized and preserves expiry, budgets, locks and governance.
+An unbound `--records-root` override applies only to the named directory for that invocation. `fleet-status` does not observe the override.
+Configure the same root in `_meta/local.md` for persistent fleet visibility.
+
 Plans, prompts, handovers and `fleet-status --json` are advisory.
 Record private Q1–Q7 observations with `retro-note` throughout the wave.
 Use [mid-wave rotation](references/wave-friction.md#mid-wave-rotation) for active Drivers.

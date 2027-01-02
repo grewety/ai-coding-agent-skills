@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boot, digest, gitIn, loadWiki, read, scratch, write } from "./delivery-operations-fixture.mjs";
+import { boot, digest, gitIn, loadWiki, privateFixtureDirectory, read, scratch, write } from "./delivery-operations-fixture.mjs";
 
 const author = { id: 1, login: "writer" };
 const maintainer = { id: 2, login: "Reviewer" };
@@ -187,7 +187,7 @@ async function cli(t) {
 
 async function runtime(t, version = "1.40.0") {
   const { parseRuntimeOwnership, runtimePreWave, runtimePreRecap, bootstrapPath, runtimePreOssLifecycle,
-    runtimePreFleet, runtimePreLocalConfig, runtimePreContext, runtimePrePitfalls, runtimeNames, ownershipPath } = await loadWiki("wiki-runtime");
+    runtimePreFleet, runtimePreLocalConfig, runtimePreContext, runtimePrePitfalls, runtimePreControl, runtimeNames, ownershipPath } = await loadWiki("wiki-runtime");
   const lifecycle = "scripts/wiki-oss-pr-lifecycle.mjs";
   const doctor = "scripts/wiki-skill-doctor.mjs";
   const fleet = "scripts/wiki-fleet-status.mjs";
@@ -198,7 +198,9 @@ async function runtime(t, version = "1.40.0") {
   assert.deepEqual(runtimePreContext, [...runtimePreLocalConfig, local]);
   const pitfalls = "scripts/wiki-pitfalls.mjs";
   assert.deepEqual(runtimePrePitfalls, [...runtimePreContext, context]);
-  assert.deepEqual(runtimeNames, [...runtimePrePitfalls, pitfalls]);
+  const control = "scripts/wiki-train-control.mjs";
+  assert.deepEqual(runtimePreControl, [...runtimePrePitfalls, pitfalls]);
+  assert.deepEqual(runtimeNames, [...runtimePreControl, control]);
   assert.ok(runtimePreOssLifecycle.includes(doctor));
   for (const legacy of [runtimePreWave, runtimePreRecap]) {
     for (const retained of [[doctor], [lifecycle], [doctor, lifecycle]]) {
@@ -211,18 +213,20 @@ async function runtime(t, version = "1.40.0") {
     }
   }
   const { initVault, canonicalBaseline, upgradeVault } = await loadWiki("scaffold");
-  const root = await scratch(t);
+  const root = privateFixtureDirectory(await scratch(t));
   gitIn(root, "init", "-qb", "main");
   boot(initVault, root);
   const baseline = "_meta/baseline/1.json";
   const current = JSON.parse(await read(root, baseline));
   const owned = JSON.parse(await read(root, ownershipPath));
   const missing = version === "1.40.0" ? [lifecycle, fleet, local] : version === "1.41.0" ? [fleet, local] : version === "1.42.4" ? [local] : [];
-  if (!["1.49.0", "1.50.0"].includes(version)) missing.push(context);
-  if (version !== "1.50.0") missing.push(pitfalls);
-  assert.equal(runtimeNames.length, 39);
+  if (!["1.49.0", "1.50.0", "1.51.0"].includes(version)) missing.push(context);
+  if (version !== "1.51.0") missing.push(pitfalls);
+  missing.push(control);
+  assert.equal(runtimeNames.length, 40);
+  assert.equal(runtimePreControl.length, 39);
   assert.equal(runtimePrePitfalls.length, 38);
-  if (!missing.length) {
+  if (version === "1.51.0") {
     const file = "scripts/local-config.mjs";
     const previous = "// Synthetic predecessor\n" + await read(root, file);
     await write(root, file, previous);
@@ -240,13 +244,24 @@ async function runtime(t, version = "1.40.0") {
   assert.equal(result.baseline.recorded.skill_version, version);
   for (const file of missing) assert.ok(result.changes.some(change => change.action === "create" && change.path === file));
   const upgraded = upgradeVault(root, { confirm: true, replaceRuntime: true, previewId: result.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.51.0");
+  assert.equal(upgraded.recorded.skill_version, "1.52.0");
   const next = JSON.parse(await read(root, ownershipPath));
-  for (const file of [doctor, lifecycle, fleet, local, context, pitfalls]) assert.equal(next[file], digest(await read(root, file)));
+  for (const file of [doctor, lifecycle, fleet, local, context, pitfalls, control]) assert.equal(next[file], digest(await read(root, file)));
   assert.deepEqual(preview().changes, []);
+  if (version === "1.51.0") {
+    const directory = privateFixtureDirectory(await scratch(t));
+    for (const [command, action] of [["train-pause", "paused"], ["train-resume", "resumed"]]) {
+      const directoryArgs = ["--vault", root, "--project", "wiki", "--records-root", directory];
+      const result = spawnSync(process.execPath, [path.join(root, "scripts/wiki.mjs"), command, ...directoryArgs], { encoding: "utf8" });
+      assert.deepEqual([result.status, result.stdout, result.stderr], [0, "wiki: " + action + "\n", ""]);
+    }
+    await write(root, control, "// Local customization");
+    assert.throws(preview, /Locally modified runtime/);
+  }
 }
 
 export async function testOssLifecycle(t) {
+  await t.test("intact 1.51.0 runtime upgrade", t => runtime(t, "1.51.0"));
   await t.test("intact 1.50.0 runtime upgrade", t => runtime(t, "1.50.0"));
   await t.test("pre-pitfalls runtime upgrade", t => runtime(t, "1.49.0"));
   await t.test("pre-context runtime upgrade", t => runtime(t, "1.43.0"));
