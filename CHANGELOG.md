@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Guardrail fitness
+
+- Align package, script and spec warnings, inspect every script, preserve archive size checks and add the Supervisor's Q5 Guardrail Fitness Audit. Use `openspec-delivery` 1.34.4, `autonomous-implementation-review` 0.44.6, `release-train-supervisor` 1.40.1 and `wiki-delivery-sync` / `@grewety/delivery-wiki` 1.52.1 with `openspec-development` 1.34.4, `autonomous-orchestration` 1.34.6 and `delivery-operations` 1.73.1 (#1329, #1335).
+
 ### Features
 
 - Send opaque Decision Card notices through a pinned webhook or Hermes gateway in `release-train-supervisor` 1.40.0 (`delivery-operations` 1.73.0). Upgrade ledger readers together and verify replies separately (#1336).

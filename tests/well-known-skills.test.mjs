@@ -53,6 +53,7 @@ test("well-known build publishes every skill and all advertised files", async ()
       if (skill.name === "autonomous-implementation-review") assert.equal(skill.files.length, 47);
       if (skill.name === "wiki-delivery-sync") assert.ok(skill.files.length <= limits.packageFileMax);
       for (const file of skill.files) {
+        assert.notEqual(path.basename(file), "AGENTS.md", skill.name);
         const info = await stat(path.join(endpoint, skill.name, file));
         assert.ok(info.isFile(), `${skill.name} advertises a missing ${file}`);
         if (file.startsWith("scripts/")) {
@@ -65,9 +66,9 @@ test("well-known build publishes every skill and all advertised files", async ()
       assert.ok(lines <= limits.skillMdMaxLines, skill.name);
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
-      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.34.3");
+      if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.34.4");
       if (skill.name === "openspec-next") assert.equal(frontmatterField(source, "version"), "0.11.6");
-      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.44.5");
+      if (skill.name === "autonomous-implementation-review") assert.equal(frontmatterField(source, "version"), "0.44.6");
       const category = categoryBySkillName[skill.name] ?? "software-development";
       for (const file of skill.files) {
         assert.deepEqual(await readFile(path.join(endpoint, skill.name, file)), await readFile(path.join(root, "skills", category, skill.name, file)));
@@ -79,10 +80,10 @@ test("well-known build publishes every skill and all advertised files", async ()
     assert.ok(index.skills.every(({ name }) => name !== "openspec"), "The upstream router stays outside the companion catalog");
 
     const marketplace = JSON.parse(await readFile(path.join(root, ".claude-plugin/marketplace.json"), "utf8"));
-    assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.73.0");
+    assert.equal(marketplace.plugins.find(plugin => plugin.name === "delivery-operations").version, "1.73.1");
     const supervisor = index.skills.find(({ name }) => name === "release-train-supervisor");
     const supervisorSkill = await readFile(path.join(endpoint, supervisor.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(supervisorSkill, "version"), "1.40.0");
+    assert.equal(frontmatterField(supervisorSkill, "version"), "1.40.1");
     assert.equal(supervisor.files.length, 50);
     assert.deepEqual([...supervisor.files].sort(), [
       "SKILL.md",
@@ -130,7 +131,7 @@ test("well-known build publishes every skill and all advertised files", async ()
 
     const wiki = index.skills.find(({ name }) => name === "wiki-delivery-sync");
     const wikiSkill = await readFile(path.join(endpoint, wiki.name, "SKILL.md"), "utf8");
-    assert.equal(frontmatterField(wikiSkill, "version"), "1.52.0");
+    assert.equal(frontmatterField(wikiSkill, "version"), "1.52.1");
     assert.ok(Buffer.byteLength(wikiSkill) < 20_400);
     assert.equal(wiki.files.length, 59);
     for (const reference of ["brief-custody.md", "wave-friction.md"]) {

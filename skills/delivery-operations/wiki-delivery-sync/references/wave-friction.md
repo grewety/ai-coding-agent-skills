@@ -153,6 +153,26 @@ Add this optional reference to the v1 wave verification record:
 
 The observation and capture both carry `schema_version: 1`, `project`, `wave_id`, `change_id` and the full `candidate`. The observation adds `policy` and `candidate_check` objects, each with a `source` and `sha256`. Pin the candidate's `scripts/limits.json` bytes in `policy`. The capture supplies `policy_sha256`, optional `headroom_thresholds`, `report` with the original `check:candidate --json` source and digest, and the complete selected `measurements` from the exact candidate. For example, a measurement row may be `{"kind":"script-bytes","key":"skills/example/scripts/tool.mjs","value":49600,"unit":"bytes"}`. Keep integer measurements and relative subjects. The allowed kinds and units are `skill-files` in files, `script-bytes`, `skill-md-bytes` and `spec-bytes` in bytes, `skill-md-lines` in lines and `reviewer-chars` in characters. Set `projected: true` only for a spec measurement verified by the report's archive projection. Use the suffix `#herdr` for the reviewer adapter section.
 
+Current policy uses one 150-file package cap, 50,000/120,000 script byte
+warning/maximum, a candidate and preflight advisory above 900 script lines, 45,000/100,000 spec
+warning/maximum, and 20,400/24,000-byte plus 500-line `SKILL.md` limits.
+Current policy validation accepts only the keys present in tracked
+`scripts/limits.json`, requires every warning/maximum pair to be positive with
+warning no greater than maximum, and requires positive `scriptMaxLines` plus
+`scriptInspectionMaxBytes` equal to `scriptMaxBytes`.
+Current captures include all five bounded kinds (`skill-files`, `script-bytes`,
+`spec-bytes`, `skill-md-bytes`, `skill-md-lines`) and omit `reviewer-chars`.
+The version 1 envelope and digest bindings remain unchanged. Live checkouts
+reject legacy-only policy keys as unavailable. Historical replay may retain
+`reviewer-chars` and package exceptions only when the pinned legacy policy and
+candidate evidence verify.
+
+For a multi-change wave, pin the final integrated candidate once, using the
+last integrated wave member's `change_id`. Keep projected spec rows in
+`candidate_headroom` only for that member because replay binds each row to the
+pinned ID. Read projections for earlier unarchived members from the
+`archive_projection` details in the retained candidate report.
+
 Legacy `headroom_near_miss` event codes remain visible as reported counts in the friction summary. Verified candidate measurements drive actionable signals, recurrence, hints and `--write-briefs` candidates. Count each verified warning once and retain over-limit measurements with their own severity.
 
 ## Active pitfall rules

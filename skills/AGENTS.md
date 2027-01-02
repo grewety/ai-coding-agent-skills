@@ -7,13 +7,7 @@ Use the [catalog](../.claude-plugin/marketplace.json) for versions and [limits](
 
 Own optional, versioned agent playbooks that contributors can install and reuse across software projects that use OpenSpec.
 
-## Ownership
-
-| Path | Owns |
-| --- | --- |
-| `autonomous-ai-agents/` | Optional portable outcome/review core, qualified terminal worker adapters, and operator role/model configuration. |
-| `delivery-operations/` | Opt-in Supervisor dispatch, monitoring, recovery, alerts, handoff and evidence-bound wiki upkeep. |
-| `software-development/` | OpenSpec delivery modes, observation-driven routing, protected integration, commit batches and wireframes. |
+See the [child index](#child-dox-index) for category ownership.
 
 ## Local Contracts
 
@@ -35,14 +29,14 @@ Add a skill only when it provides a reusable, checkable procedure beyond this re
 
 ## Verification
 
-Run `npm test` and `npm run build` in this repository. Validate changed skill metadata, support-file references, and completion criteria. Before publishing, probe discovery and installation through the public well-known endpoint with Hermes in an isolated scratch home.
+Run `npm test` and `npm run build` in this repository. Validate changed skill metadata, support-file references, and completion criteria. Check the cumulative AGENTS.md chain at 24,576 bytes and enforce its 32,768-byte maximum. Exclude AGENTS.md from all published skill trees. Before publishing, probe discovery and installation through the public well-known endpoint with Hermes in an isolated scratch home.
 
 ## Child DOX Index
 
 | Child | Owns | Read when editing… |
 | --- | --- | --- |
-| `autonomous-ai-agents/AGENTS.md` | Portable outcome/review core, qualified terminal adapters, operator configuration, and Herdr interaction fallback. | Autonomous orchestration skill or support files. |
-| `delivery-operations/AGENTS.md` | Release-train supervision and wiki intake/closeout. | Either delivery operations package or its templates. |
-| `software-development/AGENTS.md` | Delivery modes, routing, integration, evidence, commits and wireframes. | OpenSpec delivery/continuation, commits, or wireframe output. |
+| `autonomous-ai-agents/AGENTS.md` | Optional portable outcome/review core, qualified terminal worker adapters, operator role/model configuration and Herdr interaction fallback. | Autonomous orchestration skill or support files. |
+| `delivery-operations/AGENTS.md` | Opt-in Supervisor dispatch, monitoring, recovery, alerts, handoff and evidence-bound wiki intake and closeout. | Either delivery operations package or its templates. |
+| `software-development/AGENTS.md` | OpenSpec delivery modes, observation-driven routing, protected integration, evidence, commit batches and wireframes. | OpenSpec delivery/continuation, commits, or wireframe output. |
 
 Parent contract: `../AGENTS.md`.

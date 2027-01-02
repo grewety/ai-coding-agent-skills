@@ -37,6 +37,12 @@ readback by the Driver. They do not authenticate the reviewer or remote.
 
 This procedure is operator-controlled; the package supplies no GitHub writer,
 merge queue, distributed fencing or default mutation authority.
+Candidate headroom uses the shared `scripts/limits.json` policy: package
+warnings begin at 46 files with a 150-file maximum; script warnings begin at
+50,000 bytes with a 120,000-byte maximum and scripts over 900 physical lines
+are advisory; current and projected specs warn at 45,000 UTF-8 bytes and fail
+above 100,000. Archive validates before reporting warnings and does not write
+an oversized metadata repair.
 Use [integration.md#lossless-evidence-retention](integration.md#lossless-evidence-retention) for byte-preserving named-gate
 output, factual readback provenance, and limits on historical claims.
 Use the [protected finish checkpoint](integration.md#protected-finish-checkpoints) for the ordered
@@ -221,8 +227,9 @@ promotion.
    current specs are stamped from committed deltas. Check that a new
    capability's reviewed delta supplies its Purpose for native promotion.
    Verify the merged requirements and preserve unrelated current-spec content. Respect the
-   project's spec byte caps, including the 45,000-byte limit for
-   `release-train-supervision/spec.md` in this distribution. Record one
+   project's spec byte caps, including a warning from 45,000 bytes and failure
+   above 100,000 bytes for `release-train-supervision/spec.md` in this
+   distribution. Record one
    independently pinned factual integration receipt per member from actual
    gate evidence. Reconcile a partial scratch result before preparing a candidate.
 4. Verify the complete diff and history are strictly `openspec/**` and contain

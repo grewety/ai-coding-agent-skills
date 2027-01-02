@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.52.0";
+const tag = "v1.52.1";
 
 test("large test review release names the reviewer and bundle versions", async () => {
   const notes = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
@@ -37,6 +37,11 @@ async function releaseSource(directory, source = root) {
   const pagination = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1211)"));
   assert.match(pagination ?? "", /1\.42\.3[\s\S]*1\.56\.2/u);
   const recovery = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1330)"));
+  assert.match(unreleased, /0\.44\.3.*1\.34\.2.*1\.34\.3.*1\.34\.2.*#1301/u);
+  assert.match(contents, /1\.42\.0.*1\.52\.0.*#1173/u);
+  assert.match(contents, /1\.39\.0.*1\.29\.0.*#1042/u);
+  const guardrail = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1329, #1335)"));
+  assert.match(guardrail ?? "", /guardrail.*1\.52\.1.*1\.73\.1/iu);
   const fleet = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1228)"));
   assert.match(fleet ?? "", /1\.42\.4[\s\S]*1\.56\.4/u);
   const roles = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1235)"));
@@ -55,6 +60,7 @@ async function releaseSource(directory, source = root) {
   assert.match(push ?? "", /webhook.*Hermes.*1\.40\.0.*1\.73\.0/u);
   const waves = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1317)"));
   assert.match(waves ?? "", /--wave-launch.*--batch-grant.*1\.39\.0.*1\.72\.0/u);
+  assert.match(controls ?? "", /Pause and resume.*1\.52\.0.*1\.71\.0/u);
   const pitfalls = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1296)"));
   assert.match(pitfalls ?? "", /candidate headroom.*1\.50\.0.*1\.69\.0/u);
   const promotion = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1287)"));
@@ -65,7 +71,7 @@ async function releaseSource(directory, source = root) {
   assert.match(acl ?? "", /1\.35\.0.*1\.45\.0.*1\.62\.0/u);
   assert.match(context ?? "", /1\.44\.0.*1\.60\.0/u);
   // Exercise the future tagged release without changing the source changelog.
-  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${controls}\n\n${pitfalls}\n\n${stall}\n\n${handover}\n\n${dual}\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${recovery}\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
+  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${controls}\n\n${pitfalls}\n\n${stall}\n\n${handover}\n\n${dual}\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${guardrail}\n\n${recovery}\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
 }
 
@@ -79,21 +85,22 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.equal(first, await buildReleaseNotes(config));
   assert.match(first, /assess-control.*1\.34\.3.*1\.34\.3.*0\.44\.5.*1\.34\.5.*#1330/);
   assert.match(first, /Pause and resume.*1\.52\.0.*1\.71\.0/u);
+  assert.match(first, /guardrail.*1\.52\.1.*1\.73\.1/iu);
   assert.match(first, /candidate headroom.*1\.50\.0.*1\.69\.0/u);
   assert.match(first, /stalled Herdr Core and Orca Supervisors.*1\.37\.0.*1\.68\.0/u);
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.40\.0 \| 50 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.73\.0 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.52\.0 \| 59 \|/);
-  assert.match(first, /\| openspec-delivery \| 1\.34\.3 \| 53 \|/);
-  assert.match(first, /\| openspec-development \| 1\.34\.3 \| 4 \|/);
-  assert.match(first, /\| autonomous-implementation-review \| 0\.44\.5 \| 47 \|/);
-  assert.match(first, /\| autonomous-orchestration \| 1\.34\.5 \| 1 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.40\.1 \| 50 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.73\.1 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.52\.1 \| 59 \|/);
+  assert.match(first, /\| openspec-delivery \| 1\.34\.4 \| 53 \|/);
+  assert.match(first, /\| openspec-development \| 1\.34\.4 \| 4 \|/);
+  assert.match(first, /\| autonomous-implementation-review \| 0\.44\.6 \| 47 \|/);
+  assert.match(first, /\| autonomous-orchestration \| 1\.34\.6 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.52.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.52.0"', "@grewety/delivery-wiki@1.52.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.52.1/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.52.1"', "@grewety/delivery-wiki@1.52.1 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }

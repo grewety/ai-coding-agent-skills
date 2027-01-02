@@ -191,8 +191,8 @@ disposable detached checkouts use the cache root. Installation and account sync
 leave these project locations to the operator.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-The source catalog's `openspec-development` 1.34.3 includes `openspec-delivery`
-1.34.3 with its shared `scripts/git-environment.mjs` and
+The source catalog's `openspec-development` 1.34.4 includes `openspec-delivery`
+1.34.4 with its shared `scripts/git-environment.mjs` and
 `references/workspace.md#git-environment` for the Git guard/workspace helpers. Also preserve
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -203,9 +203,9 @@ skill/plugin ZIP exports. The evidence command supports authorized exact-SHA gat
 capture and offline readback. Keep next's `references/routing.md` and
 `scripts/next.mjs` with that skill. If direct packages load from different scopes,
 use the router's explicit trusted runtime path. The optional
-`autonomous-orchestration` is 1.34.5 (core skill 0.44.5) and `openspec-next` is
-0.11.6. The current source version of `delivery-operations` is 1.73.0, wiki sync is
-1.52.0, and Supervisor is 1.40.0. Enabling this bundle grants no [runner authority](delivery-operations.md#bounded-project-pipelines). Check the public marketplace and downloads for published versions.
+`autonomous-orchestration` is 1.34.6 (core skill 0.44.6) and `openspec-next` is
+0.11.6. The current source version of `delivery-operations` is 1.73.1, wiki sync is
+1.52.1, and Supervisor is 1.40.1. Enabling this bundle grants no [runner authority](delivery-operations.md#bounded-project-pipelines). Check the public marketplace and downloads for published versions.
 The [watchdog and configurator](delivery-operations.md#watchdog-and-pipeline-previews) ship with Supervisor. Installation starts no service. Qualify global policy and composite approvals on each host.
 
 Installing the bundle leaves [exceptional evaluation](delivery-operations.md#exceptional-evaluation) disabled until an independent operator provisions and qualifies the host and signs a single-use grant.

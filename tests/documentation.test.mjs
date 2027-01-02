@@ -548,7 +548,7 @@ test("wave closure keeps exact-head evidence and puts issue writes after verifie
   assert.ok(route, "the authorized batch route is documented");
   assert.match(route, /a wave of at least two members.*single change uses the existing two-PR finish route/);
   assert.match(route, /separate bounded closure grant.*Stop on missing, stale or out-of-scope evidence/);
-  assert.match(route, /`openspec archive <id> --yes`.*45,000-byte limit.*one independently pinned factual integration receipt per member/);
+  assert.match(route, /`openspec archive <id> --yes`.*warning from 45,000 bytes and failure above 100,000 bytes.*one independently pinned factual integration receipt per member/);
   assert.match(route, /strictly `openspec\/\*\*`.*`openspec validate --all --strict`.*`npm run validate:openspec -- --require-issue`.*`npm test`.*`npm run build`/);
   assert.match(route, /fresh independent read-only Direct-CLI worktree review of the exact closure SHA.*covering every member.*partial review.*stops publication/);
   assert.match(route, /factual `Refs #<issue>`.*Keep closing keywords out.*protected `verify`.*Aikido/);
@@ -769,9 +769,13 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   }
   assert.match(await wiki("references/wave-friction.md"), /^## Select a Driver wave$/m);
   const wikiVersion = wikiSkill.match(/^version: ([\d.]+)$/m)[1];
+  const openspecInstall = await readFile(new URL("../docs/openspec-installation.md", import.meta.url), "utf8");
+  const rootReadme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  assert.match(rootReadme, /\[bootstrap runbook\]\(skills\/delivery-operations\/wiki-delivery-sync\/references\/bootstrap-and-migration\.md\)/);
   const supervisorSkill = await readFile(new URL("skills/delivery-operations/release-train-supervisor/SKILL.md", root), "utf8");
   const supervisorVersion = supervisorSkill.match(/^version: ([\d.]+)$/m)[1];
   const versionPattern = (version) => version.replaceAll(".", "\\.");
+  assert.match(openspecInstall, new RegExp(`wiki sync and the npm CLI use version ${versionPattern(wikiVersion)}`));
   for (const file of paths) {
     const source = await readFile(new URL(file, root), "utf8");
     if (file !== "docs/openspec-installation.md") {
@@ -801,6 +805,23 @@ test("delivery operations docs retain standalone choices, authority and runtime 
   assert.match(guide, /^You cannot combine them with Contributed or any outbound submission field\s+\(`--upstream-pr`, `--contributed-date` or `--contributed-commit`\)\./m);
   assert.match(wikiSkill, /^4\. Create a new brief in Later, Parked or Contributed as `briefs\/<lane>\/<change_id>\.md`/m);
   const waveTrain = await readFile(new URL("skills/delivery-operations/release-train-supervisor/references/wave-train.md", root), "utf8");
+  const selfImprovement = await readFile(new URL("skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md", root), "utf8");
+  for (const phrase of ["Guardrail Fitness Audit", "not_applicable", "unavailable", "hold_for_evidence",
+    "split_by_domain", "propose_cap_revision", "skill-files", "script-bytes", "spec-bytes",
+    "README lines", "Claude description characters", "mixed", "external adopter"]) {
+    assert.ok(selfImprovement.includes(phrase), phrase);
+  }
+  assert.match(selfImprovement, /hold_for_evidence` >\s*`split_by_domain` >\s*`propose_cap_revision` >\s*`monitor` >\s*`no_action`/);
+  assert.match(selfImprovement, /^   \| Empty near-miss band: README lines.*15,200 bytes.*16,000-byte and 300-line bounds/m);
+  assert.doesNotMatch(selfImprovement, /reviewer(?:Skill|Distribution).*Chars/i);
+  assert.match(selfImprovement, /\n\n6\. \*\*Unnecessary Human Interruptions\*\*/);
+  const audit = selfImprovement.split("5. **Headroom & Cap Pressure**")[1].split("\n6. **")[0];
+  for (const line of audit.split("\n").slice(1).filter(Boolean)) assert.match(line, /^   \S/);
+  assert.match(audit, /For `no_action`.*`ok: true`[\s\S]*`status: "passed"`/);
+  assert.match(audit, /901-line advisory[\s\S]*151-file package[\s\S]*`split_by_domain`[\s\S]*`hold_for_evidence`/);
+  const friction = await wiki("references/wave-friction.md");
+  assert.match(friction, /final integrated candidate once[\s\S]*last integrated wave member's `change_id`[\s\S]*earlier unarchived members[\s\S]*`archive_projection`/);
+  assert.match(waveTrain, /all five\s+candidate headroom kinds/);
   assert.match(guide.replace(/\s+/g, " "), /unique verified live Supervisor\. Only if no Supervisor qualifies.*single live Driver explicitly covered by the notification grant/);
   const held = ["upstream_feedback_relay", "intake", "notification"]
     .map(field => `${field}: held (missing private binding)`);
@@ -835,12 +856,12 @@ test("delivery operations docs retain standalone choices, authority and runtime 
     const target = file.startsWith("docs/") ? `../${reference}` : reference;
     assert.ok(source.includes(`](${target})`), file);
     if (["README.md", "docs/delivery-operations.md", "docs/claude-installation.md", "docs/openspec-workflow.md"].includes(file)) {
-      assert.match(source, /1\.73\.0/);
+      assert.match(source, /1\.73\.1/);
       if (file === "docs/delivery-operations.md") {
         assert.match(source, /default-uninitialized/);
         assert.match(source, /0700\s+directories and 0600 files/);
       }
-      assert.match(source, /Supervisor is 1\.40\.0/);
+      assert.match(source, /Supervisor is 1\.40\.1/);
     }
   }
   for (const check of [/one-shot/, /same turn/, /separate authority/, /gitignored and untracked/,

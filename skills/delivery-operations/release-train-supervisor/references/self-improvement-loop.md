@@ -40,6 +40,62 @@ Use the wave's gate results, timeline, spend ledger and handovers.
 3. **Token, Context & Session-Rotation Efficiency** — Where did repeated context, long inputs or session rotations cost time or tokens?
 4. **Unexpected Behaviors & Footguns** — Which surprises should become regression tests, safer defaults or clearer tool feedback?
 5. **Headroom & Cap Pressure** — Which spend, time or package limits came close, and how much headroom remains?
+
+   For Q5, record the Guardrail Fitness Audit after every wave, including manual
+   waves. Alongside time and spend, record each measurement, threshold, remaining
+   headroom, external or internal origin, evidence state and individual disposition.
+
+   For a multi-change wave, use one `candidate_headroom` pin for the final
+   integrated revision containing all shipped members. Key it by the last
+   integrated member's `change_id`. Only its projected spec rows belong in
+   the pin. Read earlier unarchived projections from the retained candidate
+   report's `archive_projection` details.
+
+   Inspect retained `check-candidate.mjs --json` results for `packages`,
+   `byte_caps`, `doc_test_paths`, `archive_projection`, `recursive_cleanup_retries`
+   and applicable `blacksmith_wall`. Check both `warnings` and `headroomAlerts`.
+   Verify all five metric kinds below through the digest-bound
+   `auditCandidateHeadroom` in `wiki-wave-recap.mjs` (`recap.headroom` with
+   `status: "measured"` and clear, warning or over-limit rows), even with an
+   eligible Next brief. Empty warnings cannot prove coverage. Heartbeat
+   `signals` report only crossings and skip dispatch.
+
+   For `no_action` and within-limit `monitor`, require `ok: true`, adopted checks
+   with `status: "passed"` and passing adopted `tests/documentation.test.mjs`
+   and `tests/claude-packaging.test.mjs` gates. Record verified compliance when
+   healthy README or Claude description counts are omitted. Choose `no_action`
+   only when all applicable evidence is clear with no warnings, advisories,
+   near misses or breaches. At 45 files with a warning at 46 and maximum of
+   150, record 105 files remaining.
+
+   | State or metric class | Q5 disposition |
+   | --- | --- |
+   | `measured` | A complete candidate report or companion gate failing solely on the expected over-limit check still proves the measurement in fixtures and shipped or unshipped waves. Preserve the failure. |
+   | `not_applicable` | Exclude unadopted checks and suites. An external adopter without candidate tooling also excludes its derived recap audit. Clear adopted gates can then yield `no_action`. |
+   | `unavailable` | Missing, unreadable or invalid adopted evidence, including partial coverage of the five kinds, requires `hold_for_evidence`. Record the gap and infer no headroom or authority. |
+   | Near misses for `skill-files`, `script-bytes`, `spec-bytes`, `skill-md-bytes`, `skill-md-lines` | Use `monitor` for manageable warnings through the inclusive maximum. Use `split_by_domain` when warranted. |
+   | Empty near-miss band: README lines, Claude description characters, sibling bytes | README byte warnings begin at 15,200 bytes. The 16,000-byte and 300-line bounds remain hard caps. Metrics without warnings stay clear through their maximum. |
+   | Over-limit README, Claude description, instruction chain, compatibility sibling or `SKILL.md` | Record `monitor` with a mandatory remediation note. Preserve the hard failure. |
+   | Over-limit `skill-files`, `script-bytes` or `spec-bytes` under a valid cap | Record `split_by_domain`. |
+   | Non-failing advisories | Use `monitor` or `split_by_domain` when a split is warranted. Assess scripts over 900 physical lines, cleanup scans above 100 ms and Blacksmith wall advisories above 200,000/240,000 ms separately from the 300-second CI job limit. |
+
+   Exactly 900 lines trigger no warning. Above 900, verify the `byte_caps`
+   advisory in both arrays and document the split assessment. Line count alone
+   never fails or counts as `headroom_near_miss` or over-limit.
+
+   Assume a cap remains valid. Use `propose_cap_revision` only for a warning
+   or breach with evidence that neither a platform constraint nor a current
+   documented safety, performance or reviewability reason supports the internal
+   cap. Route through `wiki-delivery-sync` intake. Never change caps in flight,
+   compress prose or combine unrelated code to fit.
+
+   Choose one wave disposition by precedence: `hold_for_evidence` >
+   `split_by_domain` > `propose_cap_revision` > `monitor` > `no_action`.
+
+   In a mixed wave, retain `monitor` for a 901-line advisory needing no split
+   and `split_by_domain` for a 151-file package. The wave gets `split_by_domain`.
+   A missing required metric overrides both with `hold_for_evidence`.
+
 6. **Unnecessary Human Interruptions** — Which interruptions could the zero-confirmation default have handled within the existing grant?
 7. **Plan Overhaul & Re-Prioritization** — Which work should move up, be combined or be dropped based on current evidence?
 
