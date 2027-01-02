@@ -203,8 +203,10 @@ function thresholdKeys(kind, key, limits) {
     case "script-bytes":
       if (legacy && legacyRootScriptPath.test(key)) return ["defaultScriptWarnBytes", null];
       if (!legacy && rootScriptPath.test(key)) return limitsPairs[1];
-      if (!skill?.[2].startsWith("scripts/")) return null;
-      if (!legacy || expanded) return limitsPairs[1];
+      if (!skill) return null;
+      if (!legacy) return /(?:^|\/)scripts\//.test(skill[2]) ? limitsPairs[1] : null;
+      if (!skill[2].startsWith("scripts/")) return null;
+      if (expanded) return limitsPairs[1];
       return key.endsWith(".mjs") ? ["defaultScriptWarnBytes", "defaultScriptMaxBytes"] : null;
     case "skill-md-bytes": return skillDocument ? limitsPairs[2] : null;
     case "skill-md-lines": return skillDocument ? limitsPairs[3] : null;
@@ -274,7 +276,7 @@ function headroomSignals(root, overrides, storeRoot) {
     const script = rootScriptPath.test(relative) || inPackage && thresholdKeys("script-bytes", relative, policy.limits);
     const spec = !storeRoot && specPath.test(relative);
     const doc = inPackage && skill[2] === "SKILL.md";
-    const adapters = inPackage && path.posix.basename(skill[1]) === reviewerPackage &&
+    const adapters = policy.limits && inPackage && path.posix.basename(skill[1]) === reviewerPackage &&
       skill[2] === "references/terminal-adapters.md";
     if (!script && !spec && !doc && !adapters && relative !== pitfallsPath) continue;
     if (relative.includes("\\")) throw new Error("Invalid tracked path");

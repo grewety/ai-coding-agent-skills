@@ -964,6 +964,17 @@ test('local feasibility measures package and script bounds and refuses bad evide
     assert.ok(packageCheck.measurements.every(item => item.cap === policy.packageFileMax));
   };
   verifyPolicy(limits);
+  const runner = path.join(packageRoot, 'scripts', 'runner');
+  const beforeRunner = scripts().count;
+  writeFileSync(runner, '\n'.repeat(50_000));
+  const withRunner = scripts();
+  assert.equal(withRunner.ok, true);
+  assert.equal(withRunner.count, beforeRunner + 1);
+  assert.deepEqual(withRunner.warnings.filter(row => row.path.endsWith('/scripts/runner'))
+    .map(row => [row.kind, row.bytes, row.threshold]), [['script-bytes', 50_000, 50_000]]);
+  writeFileSync(runner, Buffer.alloc(120_001));
+  assert.match(scripts().error, /scripts\/runner.*120001/);
+  rmSync(runner);
   const drift = ref('limits.json', { ...limits, scriptWarnBytes: 49_999 });
   assert.throws(() => verifyPolicy(JSON.parse(readFileSync(drift.file, 'utf8'))), assert.AssertionError);
   for (const size of [49_999, 50_000]) {

@@ -288,6 +288,9 @@ async function absentPolicyBoundaryCase(t) {
   const { repositories, portfolio } = await portfolioFixture(t);
   const root = repositories.alpha;
   const skill = "skills/sample/fixture";
+  await mkdir(path.join(root, "scripts"));
+  await write(root, "scripts/long.mjs", "// short\n".repeat(901));
+  gitIn(root, "add", "scripts/long.mjs");
   const lines = (count, bytes) => "x".repeat(bytes - count) + "\n".repeat(count - 1) + "x";
   await mkdir(path.join(root, skill, "scripts"), { recursive: true });
   await mkdir(path.join(root, skill, "assets"), { recursive: true });
@@ -301,6 +304,13 @@ async function absentPolicyBoundaryCase(t) {
   gitIn(root, "add", "skills", "openspec/specs");
   commitFixture(root);
   const run = () => portfolio("heartbeat", ["--project", "alpha"]);
+  const checkLines = source => {
+    const observation = run();
+    assert.equal(observation.headroom[0].source, source);
+    const scripts = observation.signals.filter(row => ["script-lines", "script-bytes"].includes(row.kind));
+    assert.deepEqual(scripts.map(row => [row.kind, row.roi_metric.baseline]), [["script-bytes", 120_000]]);
+  };
+  checkLines("defaults");
   const severity = (kind, value) => run().signals.find(row => row.kind === kind && row.roi_metric.baseline === value)?.headroom.severity;
   assert.equal(severity("skill-files", 150), "warning");
   assert.equal(severity("script-bytes", 120_000), "warning");
@@ -326,6 +336,18 @@ async function absentPolicyBoundaryCase(t) {
   gitIn(root, "add", "skills");
   commitFixture(root);
   assert.equal(severity("skill-md-lines", 501), "over-limit");
+
+  await write(root, "scripts/limits.json", JSON.stringify(candidateLimits));
+  await write(root, skill + "/scripts/tool.mjs", " ".repeat(120_000));
+  gitIn(root, "add", "scripts", "skills");
+  commitFixture(root);
+  checkLines("repository");
+  for (const [count, expected] of [[500, "warning"], [501, "over-limit"]]) {
+    await write(root, skill + "/SKILL.md", "x\r\n".repeat(count));
+    gitIn(root, "add", "skills");
+    commitFixture(root);
+    assert.equal(severity("skill-md-lines", count), expected);
+  }
 }
 
 fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds Later writes", async (t) => {
@@ -403,6 +425,8 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     assert.deepEqual(crossings("reviewer-chars"), []);
     assert.deepEqual(crossings("spec-bytes"), [[39999, "warning"], [40000, "warning"], [44000, "warning"], [45000, "warning"]]);
     await writeReviewer(6500, 6501);
+    await mkdir(path.join(packages, "fixture/assets/starter/scripts"), { recursive: true });
+    await write(packages, "fixture/assets/starter/scripts/tool.mjs", " ".repeat(136));
     await mkdir(path.join(root, "scripts/nested"));
     await write(root, "scripts/nested/example.mjs", " ".repeat(137));
     gitIn(root, "add", "scripts/nested/example.mjs");
@@ -411,7 +435,7 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     const largeReviewer = run();
     assert.equal(largeReviewer.headroom[0].source, "repository");
     assert.deepEqual(crossings("reviewer-chars", largeReviewer), []);
-    assert.deepEqual(crossings("script-bytes", largeReviewer), [...crossings("script-bytes"), [137, "warning"]]);
+    assert.deepEqual(crossings("script-bytes", largeReviewer), [...crossings("script-bytes"), [136, "warning"], [137, "warning"]]);
     await write(packages, reviewer + "/references/terminal-adapters.md", '<a id="herdr"></a>');
     gitIn(root, "add", "skills");
     commitFixture(root);
@@ -437,11 +461,16 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
       schema_version: 1, project: "alpha", updated_at: "2026-01-12T12:00:00Z", signals: [], pending: [],
       headroom_thresholds: { "spec-bytes": 45 },
     }));
+    await write(packages, reviewer + "/references/terminal-adapters.md", "Missing anchors");
+    await mkdir(path.join(root, "runbooks"), { recursive: true });
+    await write(root, "runbooks/pitfalls.md", "1. Rule\n".repeat(14));
+    gitIn(root, "add", "skills", "runbooks");
     const assertUnavailable = () => {
       const observation = run();
       assert.deepEqual(observation.headroom[0],
         { project: "alpha", source: "unavailable", overrides: { "spec-bytes": 45 } });
       assert.ok(!observation.signals.some(row => row.kind === "script-bytes"));
+      assert.deepEqual(crossings("pitfalls-count", observation), [[14, "warning"]]);
       assert.deepEqual(crossings("spec-bytes", observation), [[39999, "warning"], [40000, "warning"], [44000, "warning"], [45000, "warning"]]);
       assert.deepEqual(observation.signals.find(row => row.kind === "spec-bytes").headroom,
         { source: "override", warning: 45, maximum: null, severity: "warning" });
@@ -626,6 +655,8 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     }
     for (const [check, key, message] of [
       ["byte_caps", "scripts/nested/example.mjs", "50000 bytes (headroom warning at 50000); consider splitting by domain"],
+      ["packages", "skills/category/fixture/assets/starter/scripts/tool.mjs",
+        "50000/120000 bytes (headroom warning at 50000; consider splitting by domain)"],
       ["packages", "skills/category/fixture/scripts/runner", "50000/120000 bytes (headroom warning at 50000; consider splitting by domain)"],
     ]) {
       const current = replay(check, { ...ordinary, key, value: 50000 }, [{ check, message: key + ": " + message }], [], candidateLimits);

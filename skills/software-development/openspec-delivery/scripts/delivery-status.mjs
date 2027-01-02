@@ -193,9 +193,16 @@ export function pythonProbe(source, env, { spawn = spawnSync } = {}) {
 export function deliveryFeasibility(input, { env = process.env, probe = pythonProbe, readScript = readBounded } = {}) {
   const checks = []; const add = (id, fn) => { try { const value = fn(); checks.push({ id, ok: true, ...value }); } catch (error) { checks.push({ id, ok: false, error: error.message }); } };
   const root = input.repo; const options = input.feasibility;
+  const scriptNames = new Set();
   add('packages', () => {
     need(path.isAbsolute(root), 'Expected an absolute repository path');
-    const result = packages.map((name) => ({ path: name, files: inventory(path.join(root, name)).length, cap: packageFileMax }));
+    const result = packages.map(name => {
+      const files = inventory(path.join(root, name));
+      for (const file of files) {
+        if (/(?:^|\/)scripts\//.test(file)) scriptNames.add(name + '/' + file);
+      }
+      return { path: name, files: files.length, cap: packageFileMax };
+    });
     need(result.every((entry) => entry.files <= entry.cap), `Package file limit exceeded: ${JSON.stringify(result)}`);
     const warnings = result.filter(entry => entry.files >= packageFileWarn).map(({ path, files }) => ({
       path, files, threshold: packageFileWarn, kind: 'skill-files',
@@ -204,11 +211,12 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
   });
   add('scripts', () => {
     const output = execFileSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+      ':(glob)skills/**/scripts/**',
       '*.mjs', '*.cjs', '*.js', '*.mts', '*.cts', '*.ts', '*.tsx', '*.jsx', '*.py', '*.sh', '*.ps1', '*.rb', '*.cmd', '*.bat'],
       { env: gitEnvironment(env), maxBuffer: 16 * 1024 * 1024 });
-    const names = [...new Set(output.toString('utf8').split('\0').filter(Boolean))];
+    for (const name of output.toString('utf8').split('\0')) if (name) scriptNames.add(name);
     let count = 0; const oversized = []; const warnings = [];
-    for (const name of names) {
+    for (const name of scriptNames) {
       need(relative(name), 'Unsafe script path');
       const file = path.join(root, name); let stat;
       try { stat = lstatSync(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }

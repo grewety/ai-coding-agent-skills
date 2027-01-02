@@ -248,7 +248,7 @@ async function main(args) {
     ? "Validated the existing OpenSpec diff"
     : `Archived and validated: ${result.changeIds.join(", ")}`);
   if (!values.json) for (const warning of result.warnings) {
-    console.error(`${warning.spec}: ${warning.bytes} UTF-8 bytes (headroom warning at ${warning.threshold})`);
+    console.error(`${warning.spec}: ${warning.bytes} UTF-8 bytes (headroom warning at ${warning.threshold}); consider splitting the capability by domain`);
   }
 }
 

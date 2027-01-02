@@ -149,6 +149,7 @@ export function adviseScriptLength(name, source, warn) {
   }
 }
 
+export const packagedScriptPath = /(?:^|\/)scripts\//;
 export const scriptExtension = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
 
 export async function checkByteCaps(repo, report, read, packagesInspected = false, readScript = async name => read(repo, name, null)) {
@@ -165,7 +166,7 @@ export async function checkByteCaps(repo, report, read, packagesInspected = fals
     const headroom = spec ? limits.specWarnBytes : limits.scriptWarnBytes;
     const advice = spec ? "consider splitting the capability by domain" : "consider splitting by domain";
     for (const file of filesBelow(root)) {
-      if (packaged && !/(?:^|\/)scripts\//.test(file)) continue;
+      if (packaged && !packagedScriptPath.test(file)) continue;
       if (spec && !/\/spec\.md$/.test(file)) continue;
       if (directory === "scripts" && !scriptExtension.test(file)) continue;
       const name = directory + "/" + file;

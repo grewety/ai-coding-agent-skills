@@ -14,7 +14,7 @@ import { parse as parseYaml } from "yaml";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import {
-  adviseScriptLength, scriptExtension,
+  adviseScriptLength, packagedScriptPath, scriptExtension,
   checkArchiveProjection as checkProjectedArchive, checkByteCaps as checkSizes, checkDocTestPaths as checkGuideTestPaths,
   checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
 } from "./check-candidate-contracts.mjs";
@@ -199,7 +199,8 @@ export async function inspectPackages(repo, packages, { record, fail, warn, defe
     }
     for (const file of files) {
       const script = scriptExtension.test(file);
-      if (file.startsWith("scripts/")) {
+      const packagedScript = packagedScriptPath.test(file);
+      if (packagedScript) {
         const info = lstatSync(path.join(directory, file));
         if (!info.isFile()) { fail(label(file) + ": expected a regular file"); continue; }
         cap(label(file), info.size, limits.scriptMaxBytes, limits.scriptWarnBytes, "bytes");
@@ -212,7 +213,7 @@ export async function inspectPackages(repo, packages, { record, fail, warn, defe
         if (bytes === null || bytes === undefined) { fail(`${label(file)}: unable to read script`); continue; }
       }
       const source = bytes?.toString("utf8") ?? (file === "SKILL.md" ? skill : read(repo, label(file)));
-      if (!deferLineWarnings && script && file.startsWith("scripts/")) adviseScriptLength(label(file), source, warn);
+      if (!deferLineWarnings && script && packagedScript) adviseScriptLength(label(file), source, warn);
       const references = guide
         ? [...source.matchAll(/(?<![\w/.-])((?:\.{1,2}\/)*scripts\/[\w./-]+\.mjs)\b/g)]
           .map(([, target]) => target.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)) : target)

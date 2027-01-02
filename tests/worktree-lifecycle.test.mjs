@@ -1290,6 +1290,9 @@ test("archive measures raw UTF-8 boundaries and rejects metadata growth before w
     const prefix = metadata(capability) + "# Existing Specification\n\n## Purpose\n\nKeep this fixture.\n\n" + requirements;
     return prefix + " ".repeat(size - Buffer.byteLength(prefix, "utf8"));
   };
+  spec(repo, "below-warning", valid("below-warning", 44_999));
+  const archive = () => archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true });
+  assert.deepEqual((await archive()).warnings, []);
   const warningFile = spec(repo, "warning-boundary", valid("warning-boundary", 45_000));
   const maximumFile = spec(repo, "maximum-boundary", valid("maximum-boundary", 100_000));
   const text = spawnSync(process.execPath, [archiveCli, "--repo", repo, "--change-id", "fixture",
@@ -1299,8 +1302,19 @@ test("archive measures raw UTF-8 boundaries and rejects metadata growth before w
   assert.equal(warnings.length, 2);
   assert.ok(warnings.some(line => line.includes("warning-boundary/spec.md: 45000 UTF-8 bytes")));
   assert.ok(warnings.some(line => line.includes("maximum-boundary/spec.md: 100000 UTF-8 bytes")));
+  assert.ok(warnings.includes("openspec/specs/warning-boundary/spec.md: 45000 UTF-8 bytes " +
+    "(headroom warning at 45000); consider splitting the capability by domain"));
   assert.equal(fs.statSync(warningFile).size, 45_000);
   assert.equal(fs.statSync(maximumFile).size, 100_000);
+
+  const capability = "one-byte-over";
+  const header = metadata(capability);
+  const body = valid(capability, 100_001).slice(header.length);
+  assert.equal(Buffer.byteLength(header + body), 100_001);
+  const oneOver = spec(repo, capability, body);
+  await assert.rejects(archive(), /one-byte-over\/spec\.md exceeds 100000 bytes with metadata/);
+  assert.equal(fs.readFileSync(oneOver, "utf8"), body);
+  fs.unlinkSync(oneOver);
 
   const overflow = "# Missing Metadata\n\n" + "x".repeat(99_980);
   const overflowFile = spec(repo, "metadata-overflow", overflow);

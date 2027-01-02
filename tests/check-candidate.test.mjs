@@ -2284,6 +2284,31 @@ test("root and packaged scripts warn above 900 lines even below 50,000 bytes", a
   assert.equal(exact.warnings.some(message => message.includes("long.mjs:") || message.includes("tool.py:")), false);
 });
 
+test("full candidate and standalone byte checks cap nested package scripts", async t => {
+  const { repo, put, git } = await candidateCopy(t);
+  const nested = "skills/software-development/openspec-next/assets/starter/scripts/tool.mjs";
+  git("init", "--quiet");
+  configureFixtureGit(repo);
+  git("add", ".");
+  git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Base");
+  const check = () => checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
+  await put(nested, "\n".repeat(901).padStart(50_000));
+  const warning = await check();
+  assert.equal(warning.ok, true, JSON.stringify(warning.failures));
+  const alerts = warning.headroomAlerts.filter(row => row.message.startsWith(nested + ": "));
+  assert.equal(alerts.length, 2);
+  assert.ok(alerts.some(row => row.check === "packages" && row.message.includes("50000/120000 bytes")));
+  assert.ok(alerts.some(row => row.check === "byte_caps" && row.message.includes("901 lines")));
+  await put(nested, " ".repeat(120_001));
+  const over = await check();
+  assert.equal(over.ok, false);
+  const message = nested + ": 120001/120000 bytes";
+  assert.ok(over.failures.some(row => row.check === "packages" && row.message === message));
+  const standalone = report();
+  await checkByteCaps(repo, standalone);
+  assert.ok(standalone.failures.includes(message));
+});
+
 test("script byte checks attribute both line advisories to byte_caps and fail cleanly on unreadable bytes", async t => {
   const { repo, put, git } = await candidateCopy(t);
   const packaged = "skills/delivery-operations/wiki-delivery-sync/scripts/wiki-heartbeat.mjs";
