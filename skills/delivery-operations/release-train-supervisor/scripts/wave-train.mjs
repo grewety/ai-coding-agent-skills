@@ -756,25 +756,23 @@ function canonicalEntry(file) {
 }
 
 async function trainMain() {
-  try {
-    const args = process.argv.slice(2);
-    if (args[0] === "watchdog") {
-      const { watchdog } = await import("./wave-train-watchdog.mjs");
-      console.log(JSON.stringify(await watchdog(args.slice(1))));
-    } else if (["claim-wave", "close-wave"].includes(args[0])) {
-      const { lifecycleCommand } = await import("./wave-close.mjs");
-      const { lifecycleArguments } = await import("./pipeline-resolve.mjs");
-      console.log(JSON.stringify(await lifecycleCommand(lifecycleArguments(args), installedWiki)));
-    } else if (args[0] === "--preflight") await printTrainPreflight(args.slice(1));
-    else if (args[0] === "decision-gate") await printDecisionGateResult(args.slice(1));
-    else if (args[0] === "refinery") console.log(JSON.stringify(refinery(refineryRequest(args.slice(1)))));
-    else console.log(JSON.stringify(parseSupervisorRequest(args)));
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
+  const args = process.argv.slice(2);
+  if (args[0] === "watchdog") {
+    const { watchdog } = await import("./wave-train-watchdog.mjs");
+    console.log(JSON.stringify(await watchdog(args.slice(1))));
+  } else if (["claim-wave", "close-wave"].includes(args[0])) {
+    const { lifecycleCommand } = await import("./wave-close.mjs");
+    const { lifecycleArguments } = await import("./pipeline-resolve.mjs");
+    console.log(JSON.stringify(await lifecycleCommand(lifecycleArguments(args), installedWiki)));
+  } else if (args[0] === "--preflight") await printTrainPreflight(args.slice(1));
+  else if (args[0] === "decision-gate") await printDecisionGateResult(args.slice(1));
+  else if (args[0] === "refinery") console.log(JSON.stringify(refinery(refineryRequest(args.slice(1)))));
+  else console.log(JSON.stringify(parseSupervisorRequest(args)));
 }
 
 if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileURLToPath(import.meta.url))) {
-  trainMain();
+  trainMain().catch(error => {
+    console.error(error?.message ?? "Invalid Wave-Train request");
+    process.exitCode = 1;
+  });
 }

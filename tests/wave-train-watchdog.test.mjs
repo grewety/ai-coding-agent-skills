@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -8,13 +10,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compilePipeline } from "../skills/delivery-operations/release-train-supervisor/scripts/pipeline-schema.mjs";
-import { createDecisionCard, inspectDecisionCard, discoverExternalPush, createSlotHold, dispatchDecisionCard,
+import { decisionGateCli, createDecisionCard, inspectDecisionCard, discoverExternalPush, createSlotHold, dispatchDecisionCard,
   reconcileExternalPush, cancelDecisionCard, verifyDecisionReply }
   from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
 import { grantDigest, validatedGrant } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-lifecycle.mjs";
 import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
 import { patrol, templates, watchdog } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-train-watchdog.mjs";
-import { intent, reap, requestHold } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
+import { intent, reap, requestHold, runTick } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
 import { save, machine } from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
 import { migratedPilot, repository, tickCases, tickPipeline, mkdir, initial } from "./wave-train-runner-tick-helpers.mjs";
 
@@ -529,7 +531,7 @@ watchdogTest("Hermes validates immutable destinations before claim and bounds ca
   assert.equal(calls, 1);
 });
 
-function patrolRow(t, project, prefix = "") {
+function patrolRow(t, project, prefix = "", interactive = false) {
   const root = fixture(t);
   const grant = { schema_version: 1, project, grant_id: "train", issued_at_ms: Date.now() - 1000,
     expires_at_ms: Date.now() + 300000, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
@@ -538,9 +540,18 @@ function patrolRow(t, project, prefix = "") {
   const channel = { kind: "webhook", channelBinding: hash(pushUrl), responderBinding: hash("operator") };
   const host = { vault: root, project, adapter: "herdr", policy_required: false, pipelines: [grant.pipeline_sha256],
     externalPush: { transport: "webhook", channel } };
+  if (interactive) {
+    host.stallGuard = { adapter: "herdr" };
+    host.members = ["first", "second"].map(key => repository(root, key));
+    host.supervisor = { role: "supervisor", caller: false, agent: "agy", verified: true,
+      pane: "t1", placement: "work", boot: "b", pid: 3, start: "start", progress: "p", status: "idle",
+      driverActive: false, waitsVerified: true, monitorUntil: 0, resumed: false, terminationFailed: false };
+  }
   const source = prefix + "export default { ..." + JSON.stringify(host) + `,
+    moveTick() { throw Error("stop before move"); },
     observe(request) {
-      return { ...request, observed_at: Date.now(), revoked: false, phase_authority: true, live_scope_verified: true,
+      return { ...request, members: this.members, supervisor: this.supervisor,
+        observed_at: Date.now(), revoked: false, phase_authority: true, live_scope_verified: true,
         adapter_qualified: true, adapter: "herdr", custody_verified: true, evidence_verified: true,
         budget_available: true, run_state: "active", goal_drift: false, scope_drift: false, invariant_drift: false,
         ci_failure: false, security_finding: false };
@@ -743,6 +754,151 @@ watchdogTest("loopback webhooks bind the canonical URL and never follow redirect
     assert.equal(f.state().status, "failed");
     assert.equal(count, 1);
   }
+});
+
+function localDecision(transport = "terminal") {
+  return { changeId: "local", gateType: "scope-drift", transport, summary: "Check scope",
+    dangerTag: "Door: two-way · Blast radius: slot",
+    options: [{ code: "A1", label: "Wait", recommended: true }, { code: "A2", label: "Stop", recommended: false }],
+    ...(transport === "orca" && { channel: { kind: "orca", channelBinding: hash("channel"),
+      responderBinding: hash("operator") } }) };
+}
+
+isolated("post-publication contention preserves CLI creation success and the public card ID", async t => {
+  const { root, context } = pushHost(t);
+  const guard = path.join(root, "decision-gates-" + hash(context.project) + ".json.update");
+  // Acquire the next writer slot immediately after publication releases it.
+  const remove = fs.rmdirSync;
+  const mock = t.mock.method(fs, "rmdirSync", (file, ...args) => {
+    remove(file, ...args);
+    if (file === guard) mkdirSync(guard, { mode: 0o700 });
+  });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    const { transport, ...input } = localDecision();
+    result = await decisionGateCli(["create", "--dispatch", "--card", JSON.stringify(input),
+      "--records-root", root, "--project", context.project, "--host-sha256", context.hostSha256], { env: {} });
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  rmdirSync(guard);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.push, { ok: false, error: "decision-update-failed" });
+  assert.equal(result.card.cardId, inspectDecisionCard(context).cardId);
+  assert.equal(result.card.status, "pending");
+  assert.ok(!("pushEnrolled" in result.card));
+});
+
+watchdogTest("local dispatch reads through writer contention and distinguishes Orca adapter failures", async t => {
+  for (const transport of ["terminal", "orca"]) {
+    const context = { recordsRoot: fixture(t), project: "demo" };
+    const card = createDecisionCard(context, localDecision(transport));
+    const guard = path.join(context.recordsRoot, card.stateFile + ".update");
+    mkdirSync(guard, { mode: 0o700 });
+    const dispatch = orca => dispatchDecisionCard(context, card.cardId, { orca });
+    if (transport === "terminal") assert.match((await dispatch()).rendered, /Check scope/);
+    else {
+      assert.equal((await dispatch()).error, "transport-unavailable");
+      assert.equal((await dispatch(() => false)).error, "transport-failed");
+      assert.equal((await dispatch(() => { throw Error("offline"); })).error, "transport-failed");
+      assert.equal((await dispatch(() => true)).ok, true);
+    }
+    rmdirSync(guard);
+  }
+});
+
+watchdogTest("explicit dispatch reports failed host discovery separately from absent opt-in", async t => {
+  for (const failed of [false, true]) {
+    const { card, root, context, grant, state } = await pushCase(t);
+    const source = failed ? 'throw Error("probe");' : JSON.stringify({ project: context.project });
+    if (failed) fs.unlinkSync(path.join(root, "host.json"));
+    writeFileSync(path.join(root, failed ? "runner-host.mjs" : "host.json"), source, { mode: 0o600 });
+    grant.host_sha256 = hash(source);
+    save(path.join(root, "grant.json"), grant, true);
+    const result = await dispatchDecisionCard({ ...context, externalPush: undefined,
+      hostSha256: grant.host_sha256 }, card.cardId);
+    assert.equal(result.error, failed ? "probe-failed" : "external-push-unconfigured");
+    assert.equal(state(), undefined);
+  }
+});
+
+watchdogTest("completion retries only the busy ledger write and never repeats delivery", async t => {
+  for (const release of [true, false]) {
+    const { dispatch, card, state, root } = await pushCase(t);
+    const guard = path.join(root, card.stateFile + ".update");
+    let calls = 0;
+    const options = { webhook: pushUrl, fetchImpl() {
+      calls++;
+      mkdirSync(guard, { mode: 0o700 });
+      if (release) setTimeout(() => rmdirSync(guard), 10);
+      return new Response(null);
+    } };
+    const result = await dispatch(options);
+    if (!release) {
+      rmdirSync(guard);
+      assert.equal(result.error, "decision-update-failed");
+    }
+    assert.equal(result.ok, release);
+    assert.equal(state().status, release ? "sent" : "claimed");
+    assert.equal((await dispatch(options)).error, release ? "already-dispatched" : "already-claimed");
+    assert.equal(calls, 1);
+  }
+});
+
+watchdogTest("webhook and Hermes deadlines cover stalled fetch and response bodies without retry", async t => {
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", ms => timeout(ms === 10000 ? 25 : ms));
+  const env = { DECISION_GATE_WEBHOOK: pushUrl, DECISION_GATE_HERMES_WEBHOOK: pushUrl };
+  for (const transport of ["webhook", "hermes"]) {
+    for (const stallBody of [true, false]) {
+      const { state, dispatch } = await pushCase(t, transport);
+      let calls = 0, aborted = false;
+      const options = { env, fetchImpl(url, { signal }) {
+        calls++;
+        const stall = reject => signal.addEventListener("abort", () => {
+          aborted = true;
+          reject(signal.reason);
+        }, { once: true });
+        if (!stallBody) return new Promise((resolve, reject) => stall(reject));
+        return new Response(new ReadableStream({ start(controller) { stall(error => controller.error(error)); } }));
+      } };
+      const alive = setInterval(() => {}, 100);
+      try { assert.equal((await dispatch(options)).error, "transport-failed"); }
+      finally { clearInterval(alive); }
+      assert.equal(aborted, true);
+      assert.equal(state().status, "failed");
+      assert.equal((await dispatch(options)).error, "already-dispatched");
+      assert.equal(calls, 1);
+    }
+  }
+});
+
+isolated("interactive patrol releases the lease and preserves guard identity on push failure", async t => {
+  const row = patrolRow(t, "demo", "", true);
+  const state = fixture(t);
+  const registry = path.join(state, "registry.json");
+  save(registry, [row]);
+  save(path.join(state, "portfolio.json"), { schema_version: 1, registry, max_drivers: 2 });
+  save(path.join(state, "driver-reservations.json"), { schema_version: 1, reservations: [] });
+  await runTick(row.root, row.host_sha256, state, row.global_config_root);
+  const ctx = await rowContext(row);
+  const card = createSlotHold(ctx, "first", hash("first"));
+  const sample = () => JSON.parse(readFileSync(path.join(row.root, "stall-guard", "guard.json"))).sample;
+  const calls = [];
+  const runtime = { env: { DECISION_GATE_WEBHOOK: pushUrl }, fetchImpl(url, request) {
+    calls.push({ locked: fs.existsSync(path.join(row.root, "tick.lock")), id: JSON.parse(request.body).cardId });
+    return new Response(null, { status: 503 });
+  } };
+  const expected = { project: "demo", status: "observed", localAlertError: "local-alert-failed" };
+  assert.deepEqual(await patrol(registry, runtime), [{ ...expected, pushAlertError: "transport-failed" }]);
+  const first = sample();
+  assert.equal(inspectDecisionCard(ctx, card.cardId).pushState.status, "failed");
+  assert.deepEqual(await patrol(registry, runtime), [expected]);
+  assert.equal(sample().binding, first.binding);
+  assert.equal(sample().first, first.first);
+  assert.deepEqual(calls, [{ locked: false, id: card.cardId }]);
 });
 
 runIsolated();

@@ -98,7 +98,8 @@ export const waveProjectKey = /^[a-z][a-z0-9-]{0,99}$/;
 const cardID = /^card-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const optionCode = /^[A-Z][1-4]$/;
 const bindingID = /^[a-f0-9]{64}$/;
-const gateTypes = ["finish", "scope-drift", "cap-exhaustion", "security-disposition", "governance-stop"];
+const externalPushGateTypes = ["scope-drift", "cap-exhaustion", "security-disposition", "governance-stop"];
+const gateTypes = ["finish", ...externalPushGateTypes];
 const statuses = ["pending", "resolved", "cancelled"];
 const transports = ["terminal", "orca", "webhook", "hermes"];
 const channels = {
@@ -283,7 +284,7 @@ export function createDecisionCard(context, input, holdId) {
     }
     need(!cards.some(item => item.status === "pending" && decisionKey(item) === decisionKey(input)),
       "pending-decision-card");
-    const enroll = context.externalPush && input.gateType !== "finish";
+    const enroll = context.externalPush && externalPushGateTypes.includes(input.gateType);
     if (enroll) {
       const route = currentRoute(context);
       need((input.transport === undefined || input.transport === route.transport) &&
@@ -577,7 +578,7 @@ function validatePush(card, created, now) {
   const state = card.pushState;
   need(card.pushEnrolled === undefined || typeof card.pushEnrolled === "boolean", "invalid-enrollment");
   if (card.pushEnrolled) {
-    need(card.gateType !== "finish" && ["hermes", "webhook"].includes(card.transport), "invalid-enrollment");
+    need(externalPushGateTypes.includes(card.gateType) && ["hermes", "webhook"].includes(card.transport), "invalid-enrollment");
     requireRemoteBindings(card);
   }
   if (state === undefined) return;
@@ -669,6 +670,7 @@ async function complete(context, card, sent) {
 function unattempted(card) {
   need(!card.pushState, card.pushState?.status === "claimed" ? "already-claimed" : "already-dispatched");
   need(card.pushEnrolled === true, "legacy-channel-unbound");
+  need(externalPushGateTypes.includes(card.gateType), "ineligible-gate-type");
 }
 
 async function sendExternal(context, card, options) {
@@ -677,6 +679,8 @@ async function sendExternal(context, card, options) {
   if (context.externalPush === undefined) {
     context = { ...context, env, ...await discoverExternalPush({ ...context, env }) };
   }
+  if (context.pushAlertError) need(false, context.pushAlertError);
+  need(context.externalPush, "external-push-unconfigured");
   need(sameRoute(card, context.externalPush), "stale-host-route");
   const send = destination(card, options, env);
   const claimed = update(context, (cards, now) => {
@@ -708,25 +712,31 @@ async function dispatch(context, card, options) {
   let failure = "transport-unavailable";
   try {
     if (transport === "orca") {
-      if (typeof options.orca === "function" && await options.orca(display) === true) return { ok: true, transport };
+      if (typeof options.orca === "function") {
+        failure = "transport-failed";
+        if (await options.orca(display) === true) return { ok: true, transport };
+      }
     } else {
       failure = "transport-failed";
       if (await sendExternal(context, card, options)) return { ok: true, transport };
     }
   } catch (error) {
-    if (transport !== "orca") failure = error.decisionGateCode ?? failure;
+    failure = error?.decisionGateCode ?? failure;
   }
   return { ok: false, transport, error: failure,
     ...(options.fallback === "terminal" && { fallback: "terminal", rendered: terminal(display) }) };
 }
 
 export async function dispatchDecisionCard(context, cardId, options = {}) {
-  const cards = sweep(context);
+  // Local display reads the atomically published snapshot without taking a writer lock.
+  const { file, name, project, now } = frame(context);
+  const { cards } = readLedger(file, name, project, now());
   need(options.fallback === undefined || options.fallback === "terminal", "invalid-fallback");
   const card = pendingCard(cards, cardId);
   requireRemoteBindings(card);
-  verifyTime(card, (context.clock ?? Date.now)());
-  return dispatch(context, card, options);
+  verifyTime(card, now());
+  const current = card.pushEnrolled === true ? pendingCard(sweep(context), cardId) : card;
+  return dispatch(context, current, options);
 }
 
 export async function reconcileExternalPush(context, options = {}) {
@@ -778,7 +788,14 @@ export async function decisionGateCli(args, { env = process.env, ...adapters } =
       Object.assign(context, await discoverExternalPush(context));
       const card = createDecisionCard(context, input);
       const error = context.pushAlertError ?? (!context.externalPush ? "external-push-unconfigured" : "ineligible-gate-type");
-      const push = card.pushEnrolled ? await dispatchDecisionCard(context, card.cardId, adapters) : { ok: false, error };
+      let push = { ok: false, error };
+      if (card.pushEnrolled) {
+        try { push = await dispatchDecisionCard(context, card.cardId, adapters); }
+        catch (err) {
+          // Publication succeeded even if a concurrent update now prevents delivery.
+          push = { ok: false, error: err?.decisionGateCode ?? "transport-failed" };
+        }
+      }
       return { ok: true, card: publicCard(card), push };
     }
     case "dispatch": return dispatchDecisionCard(context, cardId,
@@ -803,5 +820,8 @@ export async function printDecisionGateResult(args) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  printDecisionGateResult(process.argv.slice(2));
+  printDecisionGateResult(process.argv.slice(2)).catch(error => {
+    console.log(JSON.stringify({ ok: false, error: error?.decisionGateCode ?? "invalid-request" }));
+    process.exitCode = 1;
+  });
 }
