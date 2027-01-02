@@ -19,8 +19,13 @@ The delivery CLI SHALL provide a local preflight reporting script byte limits, p
 - **THEN** the command completes in under two seconds, reports each measurement and configured cap, resolves the Hermes source and Python path, and reports the baseline diff invocation.
 
 #### Scenario: Limits or inputs fail
-- **WHEN** a changed or packaged script exceeds 65,536 bytes, either affected skill exceeds 60 packaged files, estimated packets or maximum cost exceed the configured cap, or Hermes readiness cannot be established
+- **WHEN** a changed or packaged script exceeds 120,000 bytes, either affected skill exceeds 150 packaged files, estimated packets or maximum cost exceed the configured cap, or Hermes readiness cannot be established
 - **THEN** the command returns a non-success structured result naming the failed or unknown predicate without granting execution or spending authority.
+
+#### Scenario: Apply shared feasibility thresholds
+- **WHEN** a local check measures 46 through 150 files per affected skill or a changed or packaged script of 50,000 through 120,000 bytes
+- **THEN** the CLI SHALL report advisory pressure and accept those sizes under the policy in `scripts/limits.json` if all other checks pass
+- **AND** a 901-line script within the byte ceiling SHALL trigger advice to split by domain without a line-count failure
 
 ### Requirement: Live distribution parity
 The project SHALL provide a deterministic Node CLI comparing every built distribution file with the corresponding live Pages bytes and returning structured counts and failures.
