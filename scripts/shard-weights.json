@@ -1090,6 +1090,271 @@
       ]
     },
     "blacksmithMacos": {
+      "replay": {
+        "run": "53251720752",
+        "attempt": 2,
+        "jobIds": [
+          "164912802241",
+          "164912802294"
+        ],
+        "testMs": [
+          279000,
+          245000
+        ],
+        "wallMs": [
+          291000,
+          257000
+        ],
+        "source": "TEST_SHARD_TIMINGS_MS by job. For split suites, sum top-level TAP duration_ms by registerFixtureShard index before rounding to milliseconds. Exclude nested tests already counted by their parents. Use registration-time skips for placement and verify contiguous titles in shardedFixtureJobs order.",
+        "jobs": [
+          {
+            "agy-implementer.test.mjs": 64,
+            "check-candidate.test.mjs": 20238,
+            "ci-supply-chain.test.mjs": 5550,
+            "delivery-operations-briefs-intake.test.mjs": 39790,
+            "delivery-operations-portfolio.test.mjs": 29090,
+            "delivery-operations-supervisor-lifecycle.test.mjs": 13319,
+            "delivery-operations-supervisor-runner-recovery.test.mjs": 20785,
+            "delivery-operations-supervisor.test.mjs": 32294,
+            "delivery-preflight.test.mjs": 11619,
+            "documentation.test.mjs": 8658,
+            "external-verification.test.mjs": 1544,
+            "herdr-pane-state.test.mjs": 32,
+            "herdr-selection.test.mjs": 935,
+            "implementer-runtime.test.mjs": 4507,
+            "implementer-sandbox.test.mjs": 631,
+            "intent-driven-adr.test.mjs": 24799,
+            "item55-finish-credits.test.mjs": 253,
+            "item55-pr-fix-lineage-goal-first.test.mjs": 31189,
+            "low-touch-delivery.test.mjs": 43035,
+            "openspec-orchestration-core.test.mjs": 138,
+            "openspec-policy-context.test.mjs": 8779,
+            "openspec-policy.test.mjs": 50,
+            "openspec-worker-continuation.test.mjs": 33,
+            "openspec-workspace.test.mjs": 4571,
+            "operator-workflow.test.mjs": 60693,
+            "orca-environment-support.test.mjs": 172,
+            "orchestration-corrections.test.mjs": 37,
+            "pages-parity.test.mjs": 770,
+            "planning-boundary.test.mjs": 3018,
+            "pr-watch-snapshot.test.mjs": 90,
+            "publishing.test.mjs": 1199,
+            "record-io-containment.test.mjs": 201,
+            "release-notes.test.mjs": 2667,
+            "review-candidate.test.mjs": 120876,
+            "review-direct-runtime.test.mjs": 48683,
+            "review-git-safety.test.mjs": 10047,
+            "review-incremental.test.mjs": 129845,
+            "skills.test.mjs": 46,
+            "wave-train-runner-derivation.test.mjs": 3328,
+            "wave-train-runner-tick-closeout.test.mjs": 10723,
+            "wave-train-runner-tick-custody.test.mjs": 2800,
+            "wave-train-runner-tick-recovery.test.mjs": 8448,
+            "wave-train-runner-tick-settlement.test.mjs": 9002,
+            "wave-train-watchdog.test.mjs": 8817,
+            "well-known-skills.test.mjs": 1021,
+            "workflow-hardening.test.mjs": 319,
+            "xdg-records.test.mjs": 7624
+          },
+          {
+            "agent-setup.test.mjs": 813,
+            "approach-convergence.test.mjs": 89152,
+            "bounded-worker.test.mjs": 35,
+            "change-guard.test.mjs": 180,
+            "claude-packaging.test.mjs": 9582,
+            "delivery-operations-briefs.test.mjs": 69788,
+            "delivery-operations-env-probe.test.mjs": 13762,
+            "delivery-operations-supervisor-evaluation.test.mjs": 6395,
+            "delivery-operations-supervisor-runner-boundary.test.mjs": 6402,
+            "delivery-operations-supervisor-runner-preclaim.test.mjs": 10692,
+            "delivery-operations-supervisor-runner.test.mjs": 30193,
+            "delivery-operations.test.mjs": 54706,
+            "delivery-runtime.test.mjs": 66676,
+            "delivery-status.test.mjs": 49,
+            "docs-site.test.mjs": 3732,
+            "evidence-retention.test.mjs": 1557,
+            "executable-specs-and-tdd.test.mjs": 470,
+            "gate-capture.test.mjs": 14692,
+            "generator-safety.test.mjs": 173,
+            "git-environment.test.mjs": 8436,
+            "herdr-lifecycle-watch.test.mjs": 126,
+            "implementer-claims.test.mjs": 966,
+            "implementer-observations.test.mjs": 52,
+            "item55-pr-fix-lineage-task-guided.test.mjs": 78545,
+            "item55-review-concurrency.test.mjs": 44,
+            "local-profile-installation.test.mjs": 5140,
+            "low-touch-review.test.mjs": 7048,
+            "native-installation.test.mjs": 2393,
+            "native-test-scheduling.test.mjs": 1457,
+            "openspec-delivery.test.mjs": 11830,
+            "openspec-integration.test.mjs": 60956,
+            "openspec-metadata.test.mjs": 23532,
+            "openspec-naming.test.mjs": 1616,
+            "openspec-references.test.mjs": 36,
+            "openspec-routing.test.mjs": 905,
+            "pr-watch.test.mjs": 184,
+            "protected-finish.test.mjs": 38523,
+            "review-direct-receipts.test.mjs": 56796,
+            "review-dispatch.test.mjs": 7254,
+            "run-implementer.test.mjs": 542,
+            "run-readonly-review.test.mjs": 41789,
+            "terminal-adapters.test.mjs": 67,
+            "test-shard.test.mjs": 23005,
+            "wave-train-runner-tick-guards.test.mjs": 2692,
+            "wave-train-runner-tick.test.mjs": 7311,
+            "wiki-bootstrap-installers.test.mjs": 37728,
+            "worker-handoff.test.mjs": 1010,
+            "worktree-lifecycle.test.mjs": 24717
+          }
+        ],
+        "workerMs": {
+          "delivery-operations-supervisor-lifecycle.test.mjs": [
+            1199,
+            573,
+            1666,
+            13255
+          ],
+          "delivery-operations-supervisor.test.mjs": [
+            1406,
+            9977,
+            32200,
+            22170
+          ],
+          "delivery-operations-supervisor-runner-recovery.test.mjs": [
+            16888,
+            8937,
+            8727,
+            17347
+          ],
+          "item55-pr-fix-lineage-goal-first.test.mjs": [
+            29956,
+            24927,
+            30417,
+            29468
+          ],
+          "delivery-operations-portfolio.test.mjs": [
+            8185,
+            9060,
+            12036,
+            19423
+          ],
+          "delivery-operations-briefs-intake.test.mjs": [
+            20023,
+            13503,
+            39037,
+            30490
+          ],
+          "review-incremental.test.mjs": [
+            40414,
+            118691,
+            30691
+          ],
+          "implementer-runtime.test.mjs": [
+            1422,
+            604,
+            727,
+            695,
+            720
+          ],
+          "operator-workflow.test.mjs": [
+            1402,
+            45431,
+            24415,
+            21723
+          ],
+          "review-direct-runtime.test.mjs": [
+            18179,
+            33827,
+            20721,
+            36127
+          ],
+          "low-touch-delivery.test.mjs": [
+            22276,
+            27702,
+            28506,
+            21675
+          ],
+          "delivery-operations-supervisor-runner-preclaim.test.mjs": [
+            411,
+            1092,
+            3460,
+            10621
+          ],
+          "delivery-operations-supervisor-runner-boundary.test.mjs": [
+            780,
+            1503,
+            3762,
+            5493
+          ],
+          "delivery-operations-supervisor-runner.test.mjs": [
+            1533,
+            2921,
+            6552,
+            27645
+          ],
+          "delivery-operations-supervisor-evaluation.test.mjs": [
+            6325,
+            1726,
+            308,
+            2064
+          ],
+          "protected-finish.test.mjs": [
+            36541,
+            36384,
+            37306,
+            36966
+          ],
+          "item55-pr-fix-lineage-task-guided.test.mjs": [
+            44385,
+            40931,
+            42277,
+            38926
+          ],
+          "run-readonly-review.test.mjs": [
+            17936,
+            15044,
+            22848,
+            31550
+          ],
+          "delivery-operations-briefs.test.mjs": [
+            8067,
+            24945,
+            14687,
+            56847
+          ],
+          "delivery-operations.test.mjs": [
+            53508,
+            28527,
+            10392,
+            5298
+          ],
+          "delivery-runtime.test.mjs": [
+            54498,
+            30491,
+            5042,
+            7370,
+            6317
+          ],
+          "review-direct-receipts.test.mjs": [
+            28257,
+            30824,
+            29408,
+            25810
+          ],
+          "delivery-operations-env-probe.test.mjs": [
+            13721,
+            107,
+            61,
+            151
+          ],
+          "openspec-integration.test.mjs": [
+            7839,
+            58827,
+            6971,
+            8216
+          ]
+        }
+      },
       "source": "Blacksmith macOS file spans in milliseconds from five complete Wave 71–72 runs",
       "runner": "blacksmith-6vcpu-macos-latest",
       "runs": [

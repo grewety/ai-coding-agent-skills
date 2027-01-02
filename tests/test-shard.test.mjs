@@ -391,6 +391,56 @@ test("the two-shard Blacksmith macOS layout covers the full inventory and keeps 
   ok(max(loads) <= 1.005 * Math.min(...loads), loads.join(", "));
 });
 
+test("live macOS shards separate incremental and candidate review even with a new suite", () => {
+  for (const files of [inventory, [...inventory, runnerFile]]) {
+    const shards = partitionTestFiles(files, 2, "darwin");
+    assertSeparated(shards, testFiles("review-incremental", "review-candidate"));
+    deepEqual(shards.flat().sort(), files.toSorted());
+    deepEqual(partitionTestFiles(files.toReversed(), 2, "darwin"), shards);
+  }
+});
+
+test("macOS run 53251720752 attempt 2 detects the old tail and bounds the revised layout", () => {
+  const { replay } = blacksmithMacos;
+  const { jobs, workerMs, testMs } = replay;
+  const original = jobs.map(Object.keys);
+  const spans = Object.assign({}, ...jobs);
+  deepEqual(original.map(files => files.length), [47, 48]);
+  deepEqual(original.flat().sort(), inventory);
+  ok(Object.values(spans).every(positiveDuration));
+  deepEqual(Object.keys(workerMs).sort(), inventory.filter(file => fixtureWorkerCount(file, "darwin", 6) > 1));
+  for (const [file, workers] of Object.entries(workerMs)) {
+    equal(workers.length, fixtureWorkerCount(file, "darwin", 6), file);
+    ok(workers.every(ms => positiveDuration(ms) && ms <= spans[file]), file);
+  }
+  equal(createHash("sha256").update(JSON.stringify(replay)).digest("hex"),
+    "42d45cd9b2dac2c3b4a81bda8b5ad0ac3d4aceec264d746704b4ab585b381c0b");
+  deepEqual(testMs, [279_000, 245_000]);
+  deepEqual(replay.wallMs.map((ms, i) => ms - testMs[i]), [12_000, 12_000]);
+  for (const file of testFiles("review-incremental", "review-candidate")) ok(original[0].includes(file));
+
+  // Independently replay the native queue. A split file's span includes
+  // overlapping workers and time spent waiting for later workers to start.
+  const project = files => {
+    const lanes = Array(6).fill(0);
+    for (const { name, shard, count } of shardedFixtureJobs(files, "darwin", 6)) {
+      lanes.sort((a, b) => a - b);
+      lanes[0] += count === 1 ? spans[name] : workerMs[name][shard];
+    }
+    return max(lanes);
+  };
+  const gap = ([a, b]) => Math.abs(a - b);
+  const baseline = original.map(project);
+  const residuals = baseline.map((ms, i) => ms - testMs[i]);
+  const report = "macOS baseline residuals (predicted - observed): " +
+    residuals.map((ms, i) => `${i + 1}/2 ${ms >= 0 ? "+" : ""}${ms / 1000}s`).join(", ");
+  ok(residuals.every(ms => Math.abs(ms) <= 25_000) && max(baseline) >= 248_000 && gap(baseline) > 20_000,
+    report + "; projection withheld");
+  const revised = shardsFor(2, "darwin").map(project);
+  console.log(report, "projected ms", revised, "peak", max(revised), "gap", gap(revised));
+  ok(max(revised) < 248_000 && gap(revised) <= 20_000, revised.join(", "));
+});
+
 const measuredRun = calibration.blacksmithRun52749950330;
 
 const windowsComparison = {
