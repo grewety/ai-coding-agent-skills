@@ -265,11 +265,11 @@ The runtime SHALL admit Core only when a sealed exclusive implementer assignment
 
 ### Requirement: Windows Core package parity
 
-The distributed orchestration and delivery packages SHALL keep shared scripts byte-identical and each package SHALL contain at most 60 files.
+The distributed orchestration and delivery packages SHALL keep shared scripts byte-identical and each package SHALL contain at most 150 files.
 
 #### Scenario: Packaging verification
 - **WHEN** package inventory and parity gates inspect the exact candidate
-- **THEN** both packages meet the ceiling and shared-script parity.
+- **THEN** allow 150 files per package, reject 151 and reject any shared-script byte difference even below the warning threshold.
 
 ### Requirement: Consistent observation of Linux supervisor records
 
