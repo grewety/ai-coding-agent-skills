@@ -95,7 +95,7 @@ Upgrade all wiki readers before using [private role settings](docs/delivery-oper
 The `delivery-operations` bundle is 1.72.0, wiki sync is 1.52.0, and Supervisor is 1.39.0. Preview [Core waves and decisions](docs/delivery-operations.md#core-wave-dispatch) before dispatch. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
 [Set up the Wave-Train runner](docs-lab/guides/wave-train-runner-setup.md). Review [watchdog enrollment and pipeline previews](docs/delivery-operations.md#watchdog-and-pipeline-previews) before unattended use.
 
-One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
+One authorized `wave-train` request covers eligible waves within limits. Supervisor keeps recaps; automatic relay of reusable findings needs a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
 [Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) needs a signed single-use grant and qualified Linux host; intake never runs contributed code.
 
@@ -185,7 +185,7 @@ Register with `project-add`. Check the vault with `doctor` and local state with 
 
 [First project walkthrough](docs-lab/start/quickstart.md) and [onboarding responsibilities](docs/getting-started.md).
 After registration, use the [private note setup prompt](docs-lab/multi-repo/delivery-wiki-and-skills.md#private-note-setup-prompt) to review the binding and Configuration Overview Report.
-It includes optional Orca and Herdr workspace observations and product worktree hints.
+Includes optional Orca/Herdr workspace observations and worktree hints.
 
 - [Delivery wiki](docs/delivery-operations.md), [fork stores](docs/delivery-operations.md#zero-footprint-forks) and [Supervisor CLI playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md)
 - [Delivery policy](skills/software-development/openspec-delivery/references/delivery-policy.md) and [Git child environment](skills/software-development/openspec-delivery/references/workspace.md#git-environment)
