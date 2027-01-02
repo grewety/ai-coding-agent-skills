@@ -498,7 +498,7 @@ test("Claude unsuccessful results report only recognized termination metadata", 
       "aborted=missing, error=present, errors=missing, permission_denials=missing)",
   });
   assert.throws(() => parse({
-    is_error: "private-flag", stop_reason: "private-stop", terminal_reason: { token: "private-terminal" },
+    is_error: "private-flag", stop_reason: "private-stop", terminal_reason: { token: "private-term" },
   }), {
     message: "Claude result is missing or unsuccessful (type=result, subtype=success, " +
       "rate_limit_info.status=missing, is_error=unrecognized, stop_reason=unrecognized, terminal_reason=unrecognized)",
@@ -659,7 +659,7 @@ test("host OAuth is opt-in and keeps the packaged sandbox and Claude plan mode",
 
 test("Windows Claude OAuth launches directly in plan mode and checks worktree integrity", async (t) => {
   const { root, repo, head, args, put } = await fixture(t);
-  const token = "fixture-host-token";
+  const token = "fixture-tok";
   const advisory = { ...approve(head), findings: [{ ...finding, severity: "low" }] };
   const removals = [];
   let scratch;

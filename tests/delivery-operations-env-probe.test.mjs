@@ -963,7 +963,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   assert.match(hostConfig.configurationSha256, /^[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(report), /secret-(?:one|two|three)|never-print-note-secret/);
   assert.deepEqual(await snapshotFiles(vault), before);
-  configuration.reviewer.token = "different-secret";
+  configuration.reviewer.token = "different-val";
   await writeFile(host, JSON.stringify(configuration));
   assert.equal(probe().projects[1].hostConfig.configurationSha256, hostConfig.configurationSha256);
   gitIn(vault, "add", "-f", "--", privateNote);
