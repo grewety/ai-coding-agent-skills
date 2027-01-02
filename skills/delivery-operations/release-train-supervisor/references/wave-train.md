@@ -237,7 +237,11 @@ allowed under remaining authority and record any blocked step.
 
 ## Core wave accounting
 
-For [Core wave dispatch](herdr.md#core-wave-dispatch), dedicate a fresh project grant to `--wave-launch`. Preserve the sealed `grant.json`. Count distinct `waves/<wave_id>/wave-launch.json` starts against `waves_remaining` under the project claim. Exclude verified pre-grant launches on other grants or manual routes. Reconcile later handovers against original attempts. A separately authorized recovery reuses the start even at zero and lists only reconciled, unattempted or retired slots. Omit completed live Drivers. Use `--batch-grant` for decisions without spending another wave. Keep tick and wiki planning read-only for these records.
+For [Core wave dispatch](herdr.md#core-wave-dispatch), dedicate a fresh project grant to `--wave-launch`. Preserve the sealed version 1 `grant.json`. Derive issue time from `issued_at_ms`, use the earlier of expiry and the extended wall deadline, and apply verified extensions to `max_waves`. Match `auto_promote` to `auto_promote_loop_improvements`. Without explicit `auto_approve`, automatic approval stays disabled. Any duplicate bounds on a launch grant must agree. Keep the existing Core-only grant layout readable.
+
+Under the project claim, count distinct `waves/<wave_id>/wave-launch.json` starts against the effective ceiling. Validate retained `waves/<grant_id>-wave-<ordinal>.json` checkpoints as tick starts. Hold if tick uses the dedicated grant or overlaps it. Exclude verified earlier launches on other grants or manual routes. Ungranted launches record `route: "manual"` and a null grant. A matching null-grant start also identifies an older manual launch. Reconcile later handovers against original attempts.
+
+Separately authorized recovery reuses the start even at zero and lists only reconciled, unattempted or retired slots. Omit completed live Drivers. Use `--batch-grant` for decisions without scanning unrelated waves or checking or spending wave capacity. Keep tick and wiki planning read-only for Core start records.
 
 ## Grant and stop conditions
 

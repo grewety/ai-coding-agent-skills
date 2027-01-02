@@ -708,10 +708,11 @@ async function checkCoreBatch(t) {
   const profile = put(path.join(projectDir, "PROJECT.md"), "---\ntype: project\nrepo: team/mock\n---\n");
   const started = Date.now() - 5000;
   const issued_at = new Date(started).toISOString(), expires_at = new Date(started + 360000).toISOString();
-  const grant = { project, grant_id: "g1", issued_at, deadline: expires_at, waves_remaining: 1,
-    auto_promote: false, auto_approve: false };
-  const grant_sha256 = put(path.join(root, "grant.json"), grant);
-  const selection = { ...grant, claim_wave_train: true, wave_train: true, grant_current: true, grant_sha256,
+  const grant = { schema_version: 1, project, grant_id: "g1", issued_at_ms: started,
+    expires_at_ms: Date.parse(expires_at), max_waves: 1, max_wall_hours: 1,
+    auto_promote_loop_improvements: false, pause_file: "wave-train.pause" };
+  const selection = { project, grant_id: grant.grant_id, issued_at, deadline: expires_at,
+    auto_promote: false, auto_approve: false, claim_wave_train: true, wave_train: true, grant_current: true,
     route_separated: true, dedicated: true, wave_id, confirmed: true, paused: false, ready: true, claim: true,
     leases: true, all_pr_pages_reconciled: true, inventory_complete: true, history_complete: true,
     expires_at, profile_sha256: profile, origin: "mock", repository: "team/mock", slots: {}, space: "team" };
@@ -737,10 +738,13 @@ async function checkCoreBatch(t) {
   selection.request_sha256 = put(file, request);
   const trees = new Map(), terminals = [], sends = [], calls = [];
   let drift = false, fail = false, interrupt = false;
+  let main = base, dirty = false, startup = 0, polls = 0;
   function git(cwd, args) {
     calls.push(args);
     const [cmd, op] = args;
     if (cmd === "remote") return "mock";
+    if (cmd === "status" && dirty) return " M draft";
+    if (args.includes("refs/remotes/origin/main")) return main;
     if (cmd === "symbolic-ref") return "refs/heads/" + trees.get(cwd);
     if (cmd === "rev-parse") return op === "--show-toplevel" ? repository :
       op.startsWith("--path-format") ? "common" : base;
@@ -757,7 +761,22 @@ async function checkCoreBatch(t) {
     calls.push(args);
     const [cmd, address] = args;
     if (cmd === "server") return JSON.stringify({ core: { id: "a".repeat(32) }, version: "0.1.23" });
-    if (cmd === "ls") return JSON.stringify({ terminals });
+    if (cmd === "ls") {
+      if (startup === 1) {
+        startup++;
+        polls++;
+        return JSON.stringify({ terminals: terminals.map(row => ({ ...row, agent: null })) });
+      }
+      return JSON.stringify({ terminals });
+    }
+    if (cmd === "read") {
+      polls++;
+      if (startup === 2) {
+        startup++;
+        return JSON.stringify({ text: "Trust this folder?" });
+      }
+      return JSON.stringify({ text: "Ready" });
+    }
     if (cmd === "run") {
       assert.deepEqual(args.slice(-5), ["--", "codex", "--no-daemon", "-c", "tui.notifications=false"]);
       const i = terminals.length + 1;
@@ -765,7 +784,7 @@ async function checkCoreBatch(t) {
         name: args[args.indexOf("--name") + 1], state: "live", turn: null };
       terminals.push({ ...row, id: "id-" + i, pid: i, created_ms: Date.now(), foreground: { name: "codex" },
         labels: { "herdr.space": "team", attempt: args.find(a => a.startsWith("attempt=")).slice(8) } });
-      return JSON.stringify(row);
+      return JSON.stringify(startup === 1 ? { ...row, agent: null } : row);
     }
     if (cmd === "get") {
       const row = terminals.find(item => item.address === address);
@@ -782,44 +801,96 @@ async function checkCoreBatch(t) {
     observe(query) {
       if (query.operation === "admission") {
         if (interrupt && sends.length === 1 && fs.existsSync(path.join(root, slots[0].change_id,
-          "delivered-" + digest(terminals[0].labels.attempt) + ".json"))) return { ...selection, paused: true };
+          "delivered-" + digest(terminals.at(-1).labels.attempt) + ".json"))) return { ...selection, paused: true };
         return selection;
       }
       return { ...query, session: query.terminal.id, observed_at: new Date().toISOString(), status: "delivered" };
     } };
   const launch = (...flags) => runCoreBatch(["--wave-launch", file, ...flags], adapters);
-  assert.equal(launch("--dry-run", "--json").code, "preview");
+  assert.equal((await launch("--dry-run", "--json")).code, "preview");
   assert.equal(calls.length, 0);
-  assert.equal(launch("--batch-grant").ok, false);
+  assert.equal((await launch("--batch-grant")).ok, false);
   put(file, JSON.stringify(request).replace("{", '{"schema_version":1,'));
-  assert.equal(launch("--dry-run").ok, false);
+  assert.equal((await launch("--dry-run")).ok, false);
   put(file, request);
+  const manual = { ...slots[0], change_id: "prior-" + "0".repeat(26) };
+  manual.destination = path.join(home, manual.change_id);
+  manual.branch = "change/" + manual.change_id;
+  manual.brief = path.join(root, "changes", manual.change_id, "phase1-instructions.md");
+  const prior = selection.slots[manual.change_id] = { ...selection.slots[slots[0].change_id],
+    ...manual, reference: "manual", scope_paths: "prior", overlap: {},
+    instructions_sha256: put(manual.brief, "Manual launch"),
+    brief_sha256: put(path.join(projectDir, "briefs/now", manual.change_id + ".md"),
+      "---\nchange_id: " + manual.change_id + "\nproject: mock\nlane: now\nscope_paths: prior\n---\n") };
+  for (const slot of slots) {
+    const peer = selection.slots[slot.change_id];
+    const pair = { result: "pass", primary_disjoint: true, shared: [] };
+    peer.overlap[manual.change_id] = { ...pair, peer_sha256: prior.brief_sha256 };
+    prior.overlap[slot.change_id] = { ...pair, peer_sha256: peer.brief_sha256 };
+  }
+  Object.assign(selection, { claim_wave_train: false, wave_train: false, wave_id: "manual",
+    request_sha256: put(file, { ...request, wave_id: "manual", slots: [manual] }) });
+  assert.equal((await launch()).ok, true);
+  const manualRecord = JSON.parse(fs.readFileSync(path.join(root, manual.change_id, "launch.json")));
+  assert.equal(manualRecord.route, "manual");
+  assert.equal(manualRecord.grant_id, null);
+  assert.equal(manualRecord.base, base);
+  const priorTrees = trees.size;
+  sends.length = 0;
+  polls = 0;
+  grant.issued_at_ms = Date.now();
+  const grantFile = path.join(root, "grant.json");
+  const grant_sha256 = put(grantFile, grant);
+  Object.assign(selection, { claim_wave_train: true, wave_train: true, wave_id, grant_sha256,
+    request_sha256: put(file, request) });
+  const tickFile = path.join(root, "waves", "earlier-wave-1.json");
+  const tick = { schema_version: 1, grant_id: "earlier", wave_id: "earlier-wave-1", wave_ordinal: 1,
+    started_at: issued_at, closeout: { terminal: digest("closed") },
+    members: [{ change_id: "older", worktree: path.join(home, "older"), brief: path.join(home, "old.md"),
+      lane: "now", stage: "planning", repository: "team/mock", base: "main", initial_head: base,
+      max_attempts: 1, max_spend: 1, checks: ["test"], reviewer: "mock" }] };
+  put(tickFile, { ...tick, wave_ordinal: 2 });
+  assert.equal((await launch()).slots[0].reason_code, "history");
+  put(tickFile, { ...tick, started_at: new Date().toISOString() });
+  assert.equal((await launch()).slots[0].reason_code, "history");
+  put(tickFile, tick);
+  for (const conflict of [{ waves_remaining: 2 }, { deadline: new Date(started + 720000).toISOString() },
+    { auto_promote: true }, { issued_at: new Date(started - 1000).toISOString() }]) {
+    selection.grant_sha256 = put(grantFile, { ...grant, ...conflict });
+    assert.equal((await launch()).slots[0].reason_code, "authority");
+  }
+  selection.grant_sha256 = put(grantFile, grant);
+  main = "c".repeat(40);
+  assert.equal((await launch()).slots[0].reason_code, "custody");
+  main = base;
   const last = selection.slots[slots[1].change_id];
   last.literal_limit = 10;
-  assert.equal(launch().code, "admission-held");
-  assert.equal(trees.size, 0);
-  assert.equal(fs.existsSync(path.join(root, "waves")), false);
+  assert.equal((await launch()).code, "admission-held");
+  assert.equal(trees.size, priorTrees);
+  assert.equal(fs.existsSync(path.join(root, "waves", wave_id)), false);
   last.literal_limit = 500;
+  startup = 1;
   interrupt = true;
-  const partial = launch();
+  const partial = await launch();
+  assert.equal(polls, 3);
   assert.deepEqual(partial.slots.map(s => s.outcome), ["completed", "held"]);
   interrupt = false;
   const start = path.join(root, "waves", wave_id, "wave-launch.json");
   const original = fs.readFileSync(start);
-  assert.equal(trees.size, 1);
+  assert.equal(trees.size, priorTrees + 1);
   selection.request_sha256 = put(file, { ...request, slots: slots.slice(1) });
-  assert.equal(launch().ok, false);
-  assert.equal(trees.size, 1);
+  assert.equal((await launch()).ok, false);
+  assert.equal(trees.size, priorTrees + 1);
   Object.assign(selection, { recovery: true, reconciled: true, recovery_reference: "new-approval" });
-  const launched = launch();
+  const launched = await launch();
   assert.equal(launched.ok, true, JSON.stringify(launched));
   assert.deepEqual(fs.readFileSync(start), original);
   selection.recovery = false;
-  assert.equal(trees.size, 2);
+  assert.equal(trees.size, priorTrees + 2);
   assert.equal(sends.length, 2);
   assert.ok(sends.every(args => args[2].length <= 500 && !args[2].includes("Private payload")));
-  assert.equal(new Set(terminals.map(row => row.labels.attempt)).size, 2);
-  assert.equal(launch().ok, false);
+  assert.equal(new Set(terminals.map(row => row.labels.attempt)).size, 3);
+  assert.equal((await launch()).ok, false);
   assert.equal(digest(fs.readFileSync(path.join(root, "grant.json"))), grant_sha256);
   const grants = slots.map(({ change_id, phase, base, destination, agent }, index) => {
     const dir = path.join(root, change_id);
@@ -842,26 +913,34 @@ async function checkCoreBatch(t) {
   selection.request_sha256 = put(file, { ...request, slots: grants });
   const relay = () => runCoreBatch(["--batch-grant", file, "--json"], adapters);
   last.finish = false;
-  assert.equal(relay().ok, false);
+  assert.equal((await relay()).slots[1].reason_code, "authority");
   assert.equal(sends.length, 2);
   last.finish = true;
   drift = true;
-  assert.equal(relay().ok, false);
+  assert.equal((await relay()).slots[0].reason_code, "custody");
   drift = false;
+  main = "c".repeat(40);
+  selection.history_complete = false;
+  put(path.join(root, "unrelated-" + "0".repeat(26), "driver-handover.json"), { legacy: true });
   fail = true;
-  const uncertain = relay();
+  const uncertain = await relay();
   assert.deepEqual(uncertain.slots.map(s => s.outcome), ["held", "unattempted"]);
+  assert.equal(uncertain.slots[0].reason_code, "delivery");
   assert.match(uncertain.slots[0].monitor, /same-turn/);
   assert.doesNotMatch(JSON.stringify(uncertain), /private transcript|records|payload/);
   assert.equal(sends.length, 3);
-  assert.equal(relay().ok, false);
+  assert.equal((await relay()).ok, false);
   assert.equal(sends.length, 3);
   fail = false;
   selection.request_sha256 = put(file, { ...request, slots: grants.slice(1) });
-  assert.equal(relay().ok, true);
+  dirty = true;
+  assert.equal((await relay()).slots[0].reason_code, "custody");
+  const checkpoint = JSON.parse(fs.readFileSync(grants[1].checkpoint));
+  last.checkpoint_sha256 = put(grants[1].checkpoint, { ...checkpoint, state: "blocked", blocker: "dirty" });
+  assert.equal((await relay()).ok, true);
   assert.equal(sends.length, 4);
   assert.match(sends.at(-1)[2], /supervisor-decision\.json/);
   assert.ok(sends.at(-1)[2].length <= 650);
-  assert.equal(relay().ok, false);
+  assert.equal((await relay()).ok, false);
   assert.equal(sends.length, 4);
 }

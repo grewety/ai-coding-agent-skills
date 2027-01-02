@@ -9,7 +9,8 @@ import { lookupExecutable } from "./orca-driver-adapter.mjs";
 import { parseRecordJson, publishBytes, readBytes, verifyPrivateDirectory, withPrivateRecordUpdate,
   privateRecordsRoot } from "./record-io.mjs";
 import { renderDriverBrief, storeDriverBrief, verifyPlanningTransport, wikiHeader } from "./driver-prompt.mjs";
-import { validStructure, admitRelay, publishRelay, reconcileWaveHistory, privateEvidence, utc } from "./handover-write.mjs";
+import { validStructure, admitRelay, publishRelay, launchHistoryReader, relayHistory,
+  coreGrantBounds, privateEvidence, utc } from "./handover-write.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
 
 const terminalAddress = /^t[0-9a-z]+$/;
@@ -76,8 +77,8 @@ export function windowsCoreExecutable(env, cwd, lookup = lookupExecutable) {
 function coreClient(env) {
   const executable = process.platform === "win32"
     ? windowsCoreExecutable(env, realpathSync.native(process.cwd())) : "hc";
-  return argv => execFileSync(executable, argv, {
-    env, encoding: "utf8", timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true,
+  return (argv, timeout = 10000) => execFileSync(executable, argv, {
+    env, encoding: "utf8", timeout, maxBuffer: 1024 * 1024, windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -315,7 +316,7 @@ function git(cwd, args) {
   }).trimEnd();
 }
 
-function checkout(batch, slot, head, create = false) {
+function checkout(batch, slot, head, create = false, blocked = false) {
   const { repository } = batch.request;
   const { destination, base, change_id } = slot;
   const run = args => batch.git(repository, args);
@@ -327,7 +328,7 @@ function checkout(batch, slot, head, create = false) {
   const ref = "refs/heads/" + branch;
   need(revision.test(head) && nativePath(run(["rev-parse", "--show-toplevel"])) === repository &&
     run(["remote", "get-url", "origin"]) === batch.origin &&
-    run(["rev-parse", "--verify", "refs/remotes/origin/main"]) === base &&
+    (!batch.launch || run(["rev-parse", "--verify", "refs/remotes/origin/main"]) === base) &&
     run(["rev-parse", "--verify", head + "^{commit}"]) === head, "Repository or revision drift");
   run(["merge-base", "--is-ancestor", base, head]);
   const trees = run(["worktree", "list", "--porcelain", "-z"]).split("\0\0").filter(Boolean);
@@ -350,7 +351,7 @@ function checkout(batch, slot, head, create = false) {
     local(["symbolic-ref", "HEAD"]) === ref && local(["rev-parse", "HEAD"]) === head &&
     local(["rev-parse", "--path-format=absolute", "--git-common-dir"]) ===
       run(["rev-parse", "--path-format=absolute", "--git-common-dir"]) &&
-    !local(["status", "--porcelain", "--untracked-files=all"]), "Unclean or foreign worktree");
+    ((!batch.launch && blocked) || !local(["status", "--porcelain", "--untracked-files=all"])), "Unclean or foreign worktree");
   need(equal(workspace, identify(destination)), "Worktree replaced");
   return workspace;
 }
@@ -371,6 +372,7 @@ function hostReadback(env, query) {
 }
 
 function selection(batch) {
+  batch.reason = "custody";
   const { request, root, env, digest } = batch;
   const { project, repository, wave_id, slots } = request;
   need(equal(privateInput(batch.file, false), request) && hash(readBytes(batch.file, 65536)) === digest, "Changed request");
@@ -385,12 +387,13 @@ function selection(batch) {
   const directory = path.join(vault, binding.project_path);
   const profile = path.join(directory, "PROJECT.md");
   const meta = wikiHeader(profile);
+  batch.reason = "authority";
   const observed = batch.observe({ operation: "admission", project, wave_id, digest, launch: batch.launch });
   const now = Date.now();
   need(observed.project === project && observed.wave_id === wave_id && observed.request_sha256 === digest &&
     observed.confirmed === true && observed.paused === false && observed.ready === true &&
     observed.claim === true && observed.leases === true && observed.all_pr_pages_reconciled === true &&
-    observed.inventory_complete === true && observed.history_complete === true &&
+    observed.inventory_complete === true && (!batch.launch || observed.history_complete === true) &&
     utc(observed.expires_at) > now && utc(observed.issued_at) <= now &&
     observed.profile_sha256 === hash(readBytes(profile, 1024 * 1024)) &&
     meta.type === "project" && (meta.project_key ?? project) === project &&
@@ -405,7 +408,8 @@ function selection(batch) {
   const nowDir = path.join(directory, "briefs", "now");
   const active = readdirSync(nowDir).filter(name => name.endsWith(".md")).map(name => name.slice(0, -3));
   const refs = new Set();
-  for (const slot of slots) {
+  for (const [index, slot] of slots.entries()) {
+    batch.index = index;
     const change = slot.change_id;
     const brief = path.join(nowDir, change + ".md");
     const header = wikiHeader(brief, false, true);
@@ -427,6 +431,7 @@ function selection(batch) {
         pair.shared.every(file => observed.parallel_companions.includes(file)), "Scope conflict");
     }
   }
+  batch.index = undefined;
   return { observed, vault };
 }
 
@@ -463,6 +468,7 @@ function readBound(file, digest) {
 }
 
 function waveState(batch, observation) {
+  batch.reason = "authority";
   const { root, request, launch } = batch;
   const { project, wave_id, slots } = request;
   const now = Date.now();
@@ -470,10 +476,11 @@ function waveState(batch, observation) {
     "Unclear wave bounds");
   let grant;
   if (observation.wave_train || observation.claim_wave_train) {
-    grant = readBound(path.join(root, "grant.json"), observation.grant_sha256);
+    const raw = readBound(path.join(root, "grant.json"), observation.grant_sha256);
+    grant = coreGrantBounds(root, raw, observation, launch);
     need(grant.project === project && grant.grant_id === observation.grant_id && safeText(grant.grant_id) &&
-      grant.deadline === observation.deadline && utc(grant.deadline) > now && utc(grant.issued_at) <= now &&
-      grant.revoked !== true && observation.grant_current === true && observation.route_separated === true &&
+      utc(grant.deadline) === utc(observation.deadline) && utc(grant.deadline) > now && utc(grant.issued_at) <= now &&
+      grant.revoked !== true && observation.grant_current === true && (!launch || observation.route_separated === true) &&
       ["auto_promote", "auto_approve"].every(key => typeof grant[key] === "boolean" &&
         grant[key] === observation[key]) && !["change_id", "phase", "action", "decision", "grants",
         "decision_id", "approval", "planCommit", "candidate"].some(key => Object.hasOwn(grant, key)),
@@ -481,20 +488,20 @@ function waveState(batch, observation) {
     if (launch) need(Number.isSafeInteger(grant.waves_remaining) && grant.waves_remaining >= 0 &&
       observation.dedicated === true, "Wave ceiling");
   }
-  const state = reconcileWaveHistory(root, project, launch ? grant : null, now);
+  if (!launch) return { grant };
+  batch.reason = "history";
+  const state = batch.readHistory(root, project, grant, now);
   const start = state.byWave.get(wave_id);
-  if (launch) {
-    if (start) {
-      need(start.grant_id === (grant?.grant_id ?? null) && slots.every(slot => start.changes.includes(slot.change_id)) &&
-        (batch.start ? equal(start, batch.start) : observation.recovery === true &&
-          safeText(observation.recovery_reference) && observation.recovery_reference !== observation.reference &&
-          observation.reconciled === true), "Wave already started");
-    } else {
-      need(!batch.start && !observation.recovery && (!grant || state.consumed < grant.waves_remaining),
-        "No capacity or missing start");
-    }
-    if (grant) need(state.consumed <= grant.waves_remaining, "Contradictory balance");
+  if (start) {
+    need(start.route !== "tick" && start.grant_id === (grant?.grant_id ?? null) && slots.every(slot => start.changes.includes(slot.change_id)) &&
+      (batch.start ? equal(start, batch.start) : observation.recovery === true &&
+        safeText(observation.recovery_reference) && observation.recovery_reference !== observation.reference &&
+        observation.reconciled === true), "Wave already started");
+  } else {
+    need(!batch.start && !observation.recovery && (!grant || state.consumed < grant.waves_remaining),
+      "No capacity or missing start");
   }
+  if (grant) need(state.consumed <= grant.waves_remaining, "Contradictory balance");
   return { ...state, start, grant };
 }
 
@@ -517,6 +524,7 @@ function startWave(batch, state) {
   const { project, wave_id, slots } = batch.request;
   const file = path.join(privateChild(privateChild(batch.root, "waves"), wave_id), "wave-launch.json");
   const value = { project, wave_id, grant_id: state.grant?.grant_id ?? null,
+    ...(!state.grant ? { route: "manual" } : {}),
     changes: slots.map(s => s.change_id), request_sha256: batch.digest, created_at: new Date().toISOString() };
   save(file, value, false, () => {
     const selected = selection(batch);
@@ -541,19 +549,49 @@ function inventory(batch) {
   return rows;
 }
 
-function binding(batch, slot, workspace, attempt, address) {
+function binding(batch, slot, workspace, attempt, address, startup) {
   const rows = inventory(batch);
   const row = rows.find(item => item.address === address);
+  if (startup && !row && !startup.identity) return null;
   need(address !== batch.env.HC_TERMINAL_ID && row?.state === "live" && row.cwd === workspace.path &&
-    coreExecutable(row.agent) === slot.agent, "Live agent");
+    (row.agent == null || coreExecutable(row.agent) === slot.agent), "Live agent");
   const live = JSON.parse(batch.call(["get", address, "--json"]));
   need(!live.error && live.address === address && safeText(live.id) && live.cwd === workspace.path &&
     (!row.id || row.id === live.id) && (!row.pid || row.pid === live.pid) &&
-    (!row.created_ms || row.created_ms === live.created_ms) && liveRegularAgent(live, slot.agent, false) &&
+    (!row.created_ms || row.created_ms === live.created_ms) && live.state === "live" &&
     (!live.agent || coreExecutable(live.agent) === slot.agent), "Terminal identity");
   verifyCoreSpace(live, batch.placement);
   const identity = terminalBinding(live, { attempt, name: slot.change_id, coreId: batch.core, workspace }, identify);
-  return { ...identity, id: live.id, attempt, cwd: live.cwd, agent: slot.agent, space: batch.placement.space };
+  const current = { ...identity, id: live.id, attempt, cwd: live.cwd, agent: slot.agent, space: batch.placement.space };
+  const ready = row.agent != null && liveRegularAgent(live, slot.agent, false);
+  if (startup) {
+    startup.identity ??= current;
+    need(equal(startup.identity, current), "Startup identity changed");
+    if (!ready) return null;
+    const screen = JSON.parse(batch.call(["read", address, "--lines", "100", "--json"]));
+    need(!screen.error && typeof screen.text === "string", "Missing startup screen");
+    if (/trust (?:this|the) (?:folder|directory|workspace)\?/i.test(screen.text)) return null;
+  }
+  need(ready, "Agent unavailable");
+  return current;
+}
+
+function waitForDriver(batch, slot, plan, address) {
+  const startup = {};
+  const deadline = performance.now() + 10000;
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  const probe = { ...batch, call(argv) {
+    const remaining = Math.ceil(deadline - performance.now());
+    need(remaining > 0, "Startup timeout");
+    return batch.call(argv, remaining);
+  } };
+  for (let poll = 0; poll < 40 && performance.now() < deadline; poll++) {
+    const current = binding(probe, slot, plan.workspace, plan.attempt, address, startup);
+    const remaining = deadline - performance.now();
+    if (current && remaining > 0) return current;
+    if (remaining > 0) Atomics.wait(wait, 0, 0, Math.min(250, remaining));
+  }
+  throw new Error("Agent startup deadline exceeded");
 }
 
 function verifySession(batch, slot, record, workspace) {
@@ -579,24 +617,30 @@ function inspectSlot(batch, slot, state, selected, running) {
   const { change_id: change, destination } = slot;
   const proof = observed.slots[change];
   const directory = path.join(batch.root, change);
-  const history = state.records.filter(record => record.change_id === change);
+  batch.reason = "history";
+  const history = batch.launch ? state.records.filter(record => record.change_id === change) :
+    relayHistory(batch.root, batch.request.project, change, Date.now());
+  batch.reason = "authority";
   const head = proof.head;
   const authority = [proof.authority_sha256, proof.brief_sha256, proof.instructions_sha256, proof.checkpoint_sha256,
     proof.session_sha256, proof.decision_sha256, proof.phase_sha256, proof.continuation_sha256];
   need(Number.isSafeInteger(proof.literal_limit) && proof.literal_limit > 0 &&
     (proof.initial === true ? head === slot.base : proof.checkpoint_verified === true), "Phase checkpoint");
-  const workspace = checkout(batch, slot, head);
+  batch.reason = "custody";
+  const checkpoint = batch.launch ? null : readBound(slot.checkpoint, proof.checkpoint_sha256);
+  const workspace = checkout(batch, slot, head, false, checkpoint?.state === "blocked");
   if (running && !running.workspace) need(!workspace, "Worktree appeared");
   if (!batch.launch) {
-    const checkpoint = readBound(slot.checkpoint, proof.checkpoint_sha256);
     const record = readBound(slot.session, proof.session_sha256);
     const value = readBound(slot.decision, proof.decision_sha256);
     const file = path.join(directory, "supervisor-decision.json");
     const prior = privateEvidence(file, true);
     need(checkpoint.change_id === change && checkpoint.head === head && value.change_id === change &&
       record.change_id === change && record.wave_id === batch.request.wave_id &&
-      record.phase === slot.phase && !record.retired && history.some(h => h.attempt === record.attempt && !h.retired) &&
+      record.base === slot.base && record.phase === slot.phase && !record.retired &&
+      history.some(h => h.attempt === record.attempt && !h.retired) &&
       ["decision", "brief-continue"].includes(proof.route) && proof.delivery_verified === true, "Decision identity");
+    batch.reason = "authority";
     admitRelay(value, checkpoint, proof, Date.now());
     if (running?.published) need(equal(prior, value) &&
       readBytes(file, 65536, { ownerOnly: true }).equals(Buffer.from(JSON.stringify(value) + "\n")),
@@ -605,6 +649,7 @@ function inspectSlot(batch, slot, state, selected, running) {
       prior.decision_id !== value.decision_id && utc(prior.issued_at) < utc(value.issued_at))) &&
       (running?.publishing || !present(path.join(batch.root, "decision-" + hash(value.decision_id) + ".json"))),
       "Replayed decision");
+    batch.reason = "custody";
     verifySession(batch, slot, record, workspace);
     const line = decisionPointer(directory);
     need(line.length <= proof.literal_limit && (!state.grant || !proof.automatic ||
@@ -612,12 +657,14 @@ function inspectSlot(batch, slot, state, selected, running) {
     return { value, record, workspace, line, head, authority, reference: proof.reference, grant: proof.grantReference };
   }
 
+  batch.reason = "authority";
   need(!state.grant || !proof.promoted || state.grant.auto_promote, "Automatic promotion disabled");
   const prompt = phaseBrief(batch, slot, proof, vault);
   const attempt = running?.attempt ?? randomUUID();
   const options = briefOptions(batch.root, change, attempt);
   const { pointer: line } = renderDriverBrief(prompt, options);
   need(line.length <= proof.literal_limit && safeText(line), "Brief limit");
+  batch.reason = "custody";
   const rows = inventory(batch);
   for (const prior of history) {
     if (prior.attempt === running?.attempt) {
@@ -641,11 +688,17 @@ function inspectSlot(batch, slot, state, selected, running) {
 function preflight(batch) {
   const selected = selection(batch);
   if (!batch.core) {
+    batch.reason = "custody";
     batch.core = coreIdentity(batch.call);
     batch.space = selected.observed.space;
   }
   const state = waveState(batch, selected.observed);
-  const plans = batch.request.slots.map(slot => inspectSlot(batch, slot, state, selected));
+  const plans = batch.request.slots.map((slot, index) => {
+    batch.index = index;
+    return inspectSlot(batch, slot, state, selected);
+  });
+  batch.index = undefined;
+  batch.reason = "authority";
   currentWindow(selected.observed, batch.request.slots, state.grant);
   if (!batch.launch) {
     for (const key of ["reference", "grant", "session"]) {
@@ -666,19 +719,24 @@ function recheck(batch, slot, plan) {
   const selected = selection(batch);
   const state = waveState(batch, selected.observed);
   const current = inspectSlot(batch, slot, state, selected, plan);
+  batch.reason = "authority";
   for (const key of ["head", "authority", "line", "prompt", "value", "reference", "grant"]) {
     need(equal(plan[key], current[key]), "Phase drift");
   }
+  batch.reason = "custody";
   if (plan.workspace) need(equal(plan.workspace, current.workspace), "Directory replaced");
   if (!batch.launch) need(equal(plan.record, current.record), "Binding replaced");
   need(coreIdentity(batch.call) === batch.core, "Replaced Core");
+  batch.reason = "authority";
   currentWindow(selected.observed, [slot], state.grant);
+  batch.reason = "custody";
 }
 
 function launchSlot(batch, slot, plan, dir) {
   const { agent, change_id, phase } = slot;
   const { attempt } = plan;
-  const record = { change_id, phase, attempt, wave_id: batch.request.wave_id,
+  const record = { change_id, phase, attempt, base: slot.base, wave_id: batch.request.wave_id,
+    ...(batch.start.grant_id === null ? { route: "manual" } : {}),
     grant_id: batch.start.grant_id, created_at: new Date().toISOString(), request_sha256: batch.digest };
   const intent = path.join(dir, "attempt-" + attempt + ".json");
   save(intent, record);
@@ -693,12 +751,15 @@ function launchSlot(batch, slot, plan, dir) {
   const args = coreRunArgs(batch.placement, launch, { name: change_id, workspace: plan.workspace, attempt });
   args.splice(1, 0, "--json");
   recheck(batch, slot, plan);
+  batch.reason = "startup";
   const receipt = JSON.parse(batch.call(args));
   if (typeof receipt?.address === "string" && terminalAddress.test(receipt.address)) save(intent, { ...record, address: receipt.address }, true);
   need(!receipt.error && typeof receipt.address === "string" && terminalAddress.test(receipt.address) && receipt.address !== batch.env.HC_TERMINAL_ID &&
-    receipt.name === change_id && receipt.cwd === slot.destination && coreExecutable(receipt.agent) === agent &&
+    receipt.name === change_id && receipt.cwd === slot.destination && Object.hasOwn(receipt, "agent") &&
+    (receipt.agent === null || coreExecutable(receipt.agent) === agent) &&
     receipt.state === "live" && (receipt.turn === null || safeText(receipt.turn) || Number.isSafeInteger(receipt.turn)), "Idle receipt");
-  const live = binding(batch, slot, plan.workspace, attempt, receipt.address);
+  const live = waitForDriver(batch, slot, plan, receipt.address);
+  batch.reason = "custody";
   plan.record = { ...record, session: live.id, binding: live };
   const file = path.join(dir, "launch.json");
   const prior = privateEvidence(file, true);
@@ -728,11 +789,13 @@ function deliver(batch, slot, plan, dir) {
   };
   save(path.join(dir, "input-" + key + ".json"), intent);
   check();
+  batch.reason = "delivery";
   const response = JSON.parse(batch.call(["send", terminal.address, plan.line, "--json"]));
   need(response && !response.error && response.sent !== false, "Send failed");
   let status = readback();
   if (status === "pending-exact-draft") {
     check();
+    batch.reason = "delivery";
     need(readback() === status, "Pending draft changed");
     verifySession(batch, slot, plan.record, plan.workspace);
     const entered = JSON.parse(batch.call(["keys", terminal.address, "enter", "--json"]));
@@ -743,13 +806,16 @@ function deliver(batch, slot, plan, dir) {
   save(path.join(dir, "delivered-" + key + ".json"), { ...intent, verified_at: new Date().toISOString() });
 }
 
-export function runCoreBatch(args, adapters = {}) {
+export async function runCoreBatch(args, adapters = {}) {
   const report = { ok: false, code: "invalid-request", slots: [] };
+  let batch;
   try {
-    const batch = decodeBatch(args, report);
+    batch = decodeBatch(args, report);
+    batch.reason = "custody";
     if (batch.preview) return { ...report, ok: true, code: "preview",
       pending: ["custody", "authority", "project", "history", "git", "core", "delivery"] };
     report.code = "admission-held";
+    if (batch.launch) batch.readHistory = await launchHistoryReader();
     const env = adapters.env ?? process.env;
     need(env.HERDR_ENV !== "1" && privateRecordsRoot(batch.root) === batch.root, "Attachment or custody");
     Object.assign(batch, { env, git: adapters.git ?? git, call: adapters.call ?? coreClient(env),
@@ -757,15 +823,21 @@ export function runCoreBatch(args, adapters = {}) {
       observe: adapters.observe ?? (query => hostReadback(env, query)) });
     batch.parents = new Map(batch.request.slots.map(slot => [slot.change_id, identify(path.dirname(slot.destination))]));
     preflight(batch);
+    batch.reason = "custody";
     withPrivateRecordUpdate(path.join(batch.root, "wave-dispatch"), () => {
       const { state, plans } = preflight(batch);
       report.code = "dispatch-held";
-      if (batch.launch) batch.start = startWave(batch, state);
+      if (batch.launch) {
+        batch.reason = "history";
+        report.slots[0].outcome = "held";
+        batch.start = startWave(batch, state);
+      }
       for (const [index, slot] of batch.request.slots.entries()) {
         const plan = plans[index];
         const active = report.slots[index];
         active.outcome = "held";
         recheck(batch, slot, plan);
+        batch.reason = "custody";
         const dir = privateChild(batch.root, slot.change_id);
         active.monitor = "arm-and-verify-one-same-turn";
         if (batch.launch) launchSlot(batch, slot, plan, dir);
@@ -780,6 +852,16 @@ export function runCoreBatch(args, adapters = {}) {
     });
     return { ...report, code: "completed", ok: true };
   } catch {
+    const allowed = ["authority", "history", "custody", "startup", "delivery"];
+    const reason = allowed.includes(batch?.reason) ? batch.reason : "invalid-request";
+    for (const slot of report.slots) {
+      if (slot.outcome === "invalid") slot.reason_code = "invalid-request";
+      if (slot.outcome === "held" || (report.code === "admission-held" &&
+        (batch.index === undefined || batch.index === slot.index))) {
+        slot.outcome = "held";
+        slot.reason_code = reason;
+      }
+    }
     return report;
   }
 }
@@ -787,9 +869,10 @@ export function runCoreBatch(args, adapters = {}) {
 if (isEntrypoint(process.argv[1])) {
   const args = process.argv.slice(2);
   if (args.some(arg => ["--wave-launch", "--batch-grant", "--dry-run", "--json"].includes(arg))) {
-    const result = runCoreBatch(args);
-    console.log(JSON.stringify(result));
-    if (!result.ok) process.exitCode = 1;
+    runCoreBatch(args).then(result => {
+      console.log(JSON.stringify(result));
+      if (!result.ok) process.exitCode = 1;
+    });
   } else try {
     const runnerAttempt = args[0] === "--runner-attempt" ? args.splice(0, 2)[1] : undefined;
     console.log(JSON.stringify(launchCoreDriver(args, { runnerAttempt })));

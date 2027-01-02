@@ -8,6 +8,8 @@ import {
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+import { grantDigest, validatedGrant } from "./wave-train-lifecycle.mjs";
+import { effectiveBounds } from "./wave-train-extensions.mjs";
 import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
 import {
@@ -556,7 +558,41 @@ function entries(directory) {
   });
 }
 
-function collectHistory(root) {
+// Canonical runner grants use epoch times and immutable ceilings. Only the
+// independently verified extension ledger may increase the effective limits.
+export function coreGrantBounds(root, raw, observation, launch) {
+  const canonical = ["schema_version", "issued_at_ms", "expires_at_ms", "max_wall_hours",
+    "max_waves", "auto_promote_loop_improvements", "pause_file"].some(key => Object.hasOwn(raw, key));
+  if (!canonical) return raw;
+  const grant = validatedGrant(raw);
+  need(!grant.decisionRecordsRoot || grant.decisionRecordsRoot === root, "Wrong decision root");
+  for (const name of ["wave-train.pause", grant.pause_file]) {
+    need(!lstatSync(path.join(root, name), { throwIfNoEntry: false }), "Paused");
+  }
+  const bounds = effectiveBounds(root, grant, grantDigest(grant), observation.extension_receipt);
+  const deadline = Math.min(grant.expires_at_ms, bounds.deadline);
+  const promote = grant.auto_promote_loop_improvements;
+  need((!Object.hasOwn(raw, "issued_at") || utc(raw.issued_at) === grant.issued_at_ms) &&
+    (!Object.hasOwn(raw, "deadline") || utc(raw.deadline) === deadline) &&
+    (!Object.hasOwn(raw, "auto_promote") || raw.auto_promote === promote) &&
+    (!Object.hasOwn(raw, "auto_approve") || typeof raw.auto_approve === "boolean"), "Conflicting grant bounds");
+  if (launch && Object.hasOwn(raw, "waves_remaining")) {
+    need(raw.waves_remaining === bounds.max_waves, "Conflicting wave ceiling");
+  }
+  return { ...raw, issued_at: new Date(grant.issued_at_ms).toISOString(),
+    deadline: new Date(deadline).toISOString(), auto_promote: promote, auto_approve: raw.auto_approve ?? false,
+    waves_remaining: bounds.max_waves };
+}
+
+function tickStart(file, name, project, validateWave) {
+  const checkpoint = validateWave(parseRecordJson(readBytes(file, 1024 * 1024, { ownerOnly: true })));
+  const { grant_id, wave_id, wave_ordinal, started_at, members } = checkpoint;
+  need(wave_id === grant_id + "-wave-" + wave_ordinal && name === wave_id + ".json", "Tick wave identity");
+  return { project, wave_id, grant_id, route: "tick", created_at: started_at,
+    changes: members.map(member => member.change_id) };
+}
+
+function collectHistory(root, project, changeOnly, validateWave) {
   const launches = [], handovers = [], retirements = [], starts = [], attempts = [];
   function scan(directory, change) {
     for (const entry of entries(directory)) {
@@ -576,10 +612,20 @@ function collectHistory(root) {
       }
     }
   }
+  if (changeOnly) {
+    scan(path.join(root, changeOnly), changeOnly);
+    const nested = path.join(root, "changes", changeOnly);
+    if (lstatSync(nested, { throwIfNoEntry: false })) scan(nested, changeOnly);
+    return { launches, handovers, retirements, starts, attempts };
+  }
   for (const item of entries(root)) {
     if (item.name === "waves") {
       for (const wave of entries(item.file)) {
         if (!wave.directory) {
+          if (/-wave-[0-9]+\.json$/.test(wave.name)) {
+            starts.push(tickStart(wave.file, wave.name, project, validateWave));
+            continue;
+          }
           need(/(?:index|ledger).*\.json$/.test(wave.name), "Unknown wave index");
           launches.push(...privateEvidence(wave.file));
           continue;
@@ -603,7 +649,20 @@ function collectHistory(root) {
   return { launches, handovers, retirements, starts, attempts };
 }
 
-export function reconcileWaveHistory(root, project, grant, now, history = collectHistory(root)) {
+export function relayHistory(root, project, change, now) {
+  const history = collectHistory(root, project, change);
+  return reconcileWaveHistory(root, project, null, now, history).records;
+}
+
+// The tick runner imports the Core launcher through the decision bridge.
+// Resolve its validator after CLI initialization, before taking the dispatch lock.
+export async function launchHistoryReader() {
+  const { validateWave } = await import("./runner-custody.mjs");
+  return (root, project, grant, now) => reconcileWaveHistory(root, project, grant, now,
+    collectHistory(root, project, undefined, validateWave));
+}
+
+export function reconcileWaveHistory(root, project, grant, now, history) {
   const { launches, handovers, retirements, starts, attempts } = history;
   const byWave = new Map(), byAttempt = new Map(), sessions = new Map();
   let consumed = 0;
@@ -612,7 +671,7 @@ export function reconcileWaveHistory(root, project, grant, now, history = collec
       utc(start.created_at) <= now && Array.isArray(start.changes) && start.changes.length, "Invalid wave start");
     byWave.set(start.wave_id, start);
     if (grant && start.grant_id === grant.grant_id) {
-      need(utc(start.created_at) >= utc(grant.issued_at), "Grant starts before issuance");
+      need(start.route !== "tick" && utc(start.created_at) >= utc(grant.issued_at), "Invalid dedicated start");
       consumed++;
     } else if (grant) need(utc(start.created_at) < utc(grant.issued_at), "Mixed wave routes");
   }
@@ -622,7 +681,8 @@ export function reconcileWaveHistory(root, project, grant, now, history = collec
       text(record.phase) && text(record.wave_id), "Unverified launch");
     const start = byWave.get(record.wave_id);
     if (grant && !(time < utc(grant.issued_at) && record.grant_id !== grant.grant_id &&
-      (text(record.grant_id) || ["manual", "legacy"].includes(record.route)))) {
+      (text(record.grant_id) || ["manual", "legacy"].includes(record.route) ||
+        (record.grant_id === null && start?.grant_id === null && !Object.hasOwn(record, "route"))))) {
       need(start && record.grant_id === grant.grant_id && start.grant_id === grant.grant_id,
         "Missing start or mixed route");
     }
@@ -634,7 +694,7 @@ export function reconcileWaveHistory(root, project, grant, now, history = collec
     }
     const old = byAttempt.get(record.attempt);
     if (old) {
-      for (const key of ["change_id", "phase", "wave_id", "grant_id", "created_at", "session", "retired", "retired_at"]) {
+      for (const key of ["change_id", "phase", "base", "wave_id", "grant_id", "route", "created_at", "session", "retired", "retired_at"]) {
         if (Object.hasOwn(old, key) && Object.hasOwn(record, key)) need(old[key] === record[key], "Conflicting history");
       }
     }
