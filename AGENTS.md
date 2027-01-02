@@ -5,7 +5,7 @@
 <!-- openspec-proposal: propose-to-finish-ready -->
 <!-- openspec-low-touch: {"maxReviews":12,"budget":{"schemaVersion":2,"mode":"tokens","maxInvocationTokens":1000000,"maxRunTokens":10000000,"maxChangeTokens":20000000,"maxPackets":20,"maxRounds":4},"publicZeroCost":true} -->
 <!-- openspec-reviewer: direct-cli-v1 -->
-<!-- openspec-charter-amendment: v1 31b5fb7759ae0086dda1fe6a444655b07f052bb09459be0f2a5d9be8c63171fc -->
+<!-- openspec-charter-amendment: v1 4aa04dd24b7b127c9388a888fd9eda00dcaf8de4237885074d3b260b23f5e124 -->
 <!-- openspec-review-proof: receipt-only -->
 <!-- openspec-review-protocol: incremental-v1 -->
 <!-- openspec-intent-adr: staged-v1 -->

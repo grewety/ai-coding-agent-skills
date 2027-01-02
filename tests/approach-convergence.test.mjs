@@ -486,6 +486,21 @@ test('independent grant history permits a later increment only after new evidenc
   assert.throws(() => f.commit(f.decision('amendment', 'unsupported', { assessment: next.assessment, actions: ['review'] })));
 });
 
+test('launch retry on changed inputs respects the charter recovery limit', async () => {
+  const { convergenceDecision } = await import('../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/orchestration-core.mjs');
+  const currentInputs = { ...inputs, [`openspec/changes/${change}/proposal.md`]: 'e'.repeat(64) };
+  const record = { ...start(), cumulativeCycles: 3, entries: [{ inputs }],
+    recoveryBinding: { head: 'f'.repeat(64), inputs: 'a'.repeat(64), limit: 4 } };
+  const request = { record, currentInputs, launchFailures: 1,
+    priorAttempt: { verified: true, reference: 'attempt', binding, inputs: currentInputs },
+    authority: { reference: 'grant', write: true, validate: true, review: true },
+    preflight: true, repeated: false, contradictory: false, drift: false, validation: 'pass' };
+  assert.equal(convergenceDecision(request).action, 'retry-launch');
+  const exhausted = convergenceDecision({ ...request, record: { ...record, cumulativeCycles: 4 } });
+  assert.equal(exhausted.action, 'stop');
+  assert.equal(exhausted.reason, 'Correction budget exhausted');
+});
+
 test('only a verified repair permits the next charter packet above its original budget', async t => {
   const f = await assessed(t);
   const first = { ...start(), cumulativeCycles: 3, entries: [{ inputs, reviewerSession: 'r4', coverageLimitations: [] }] };

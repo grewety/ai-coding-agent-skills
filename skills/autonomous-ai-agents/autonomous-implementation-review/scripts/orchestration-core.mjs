@@ -384,7 +384,7 @@ export function convergenceDecision({ record, operatorRecovery, authority, prefl
   if (preflight !== true || drift !== false || repeated !== false || contradictory !== false || validation !== 'pass') return stop('Preflight, drift, repetition, contradiction or validation');
   if (!count(launchFailures) || launchFailures >= 2) return stop('Launch retry exhausted');
   if (launchFailures === 1) {
-    if (!amendment && record.cumulativeCycles >= record.budget &&
+    if (!amendment && record.cumulativeCycles >= (record.recoveryBinding?.limit ?? record.budget) &&
         !equal(currentInputs, record.entries.at(-1)?.inputs)) return stop('Correction budget exhausted');
     if (priorAttempt?.verified !== true || !text(priorAttempt.reference) || !equal(priorAttempt.binding, record.binding) || !equal(priorAttempt.inputs, currentInputs)) return stop('Missing matching verified prior launch');
     return { action: 'retry-launch', authority: authorityResult };
