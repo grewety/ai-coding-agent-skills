@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readClosed } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/worker-handoff.mjs";
-import { discoverTestFiles, estimateTestFileDuration, regularFile, runTestFiles, testChildEnvironment } from "../tests/test-shards.mjs";
+import { discoverTestFiles, estimateTestFileDuration, regularFile, runTestFiles, shardedFixtureJobs, testChildEnvironment } from "../tests/test-shards.mjs";
 import { scriptTokens, unquote } from "./matrix-parity.mjs";
 
 import shardWeights from "./shard-weights.json" with { type: "json" };
@@ -122,6 +122,7 @@ const blacksmithMacosHotspots = [
   ["delivery-operations.test.mjs", "delivery-operations-supervisor.test.mjs"],
 ];
 const blacksmithMacosAnchors = new Set(blacksmithMacosHotspots.flat());
+const macosReviewPair = ["review-incremental.test.mjs", "review-candidate.test.mjs"];
 const colocatedGroups = new Map([
   // Low-Touch Delivery must run apart from these two suites and both direct
   // review suites. Pair Protected Finish with Goal-First to leave an eligible shard.
@@ -396,6 +397,56 @@ function improveMacosReplay([left, right], separate, together) {
     [left.files[i], right.files[j]] = [right.files[j], left.files[i]];
     return true;
   }
+}
+
+// Review Candidate starts late in the native queue. Pack later jobs alongside
+// it so they can overlap its tail, then refill by active span as usual.
+function refineMacosPlacement(bins, jobs, groups) {
+  const { replay } = blacksmithMacos;
+  const spans = Object.assign({}, ...replay.jobs);
+  const names = jobs.map(job => job.name);
+  if (names.length !== Object.keys(spans).length || !names.every(name => Object.hasOwn(spans, name))) return bins;
+  const queue = shardedFixtureJobs(names, "darwin", 6);
+  if (queue.some(({ name, count }) => (replay.workerMs[name]?.length ?? 1) !== count)) return bins;
+  const [, candidate] = macosReviewPair;
+  const tail = new Set(queue.slice(queue.findIndex(job => job.name === candidate) + 1).map(job => job.name));
+  const peak = ({ files }) => {
+    const lanes = Array(6).fill(0);
+    for (const { name, shard } of queue) {
+      if (!files.includes(name)) continue;
+      lanes[lanes.indexOf(Math.min(...lanes))] += replay.workerMs[name]?.[shard] ?? spans[name];
+    }
+    return Math.max(...lanes);
+  };
+  let best = bins;
+  let limit = Math.max(...bins.map(peak));
+  // Try the existing hotspot assignments and each legal pair reversal.
+  for (const flip of [[], ...blacksmithMacosHotspots]) {
+    const trial = bins.map(() => ({ files: [], duration: 0 }));
+    const rest = [];
+    for (const job of jobs) {
+      const { name, duration } = job;
+      const anchor = blacksmithMacosAnchors.has(name) || macosReviewPair.includes(name);
+      if (!anchor && !tail.has(name)) {
+        rest.push(job);
+        continue;
+      }
+      const side = Number(bins[1].files.includes(anchor ? name : candidate));
+      const bin = trial[flip.includes(name) ? 1 - side : side];
+      bin.files.push(name);
+      bin.duration += duration;
+    }
+    if (trial.some(({ files }) => groups.some(group => group.filter(name => files.includes(name)).length > 1))) continue;
+    placeJobs(rest, trial, groups, [], "darwin/2");
+    const loads = trial.map(bin => bin.duration);
+    if (Math.max(...loads) > 1.005 * Math.min(...loads)) continue;
+    const [left, right] = trial.map(peak);
+    if (Math.max(left, right) < limit && Math.abs(left - right) <= 20_000) {
+      best = trial;
+      limit = Math.max(left, right);
+    }
+  }
+  return best;
 }
 
 function placeJobs(jobs, bins, separate, together, layout) {
@@ -721,6 +772,7 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     run && selected.length === Object.keys(run.spansMs).length &&
     selected.every(name => Object.hasOwn(run.spansMs, name)));
   const measured = recorded ?? current[layout];
+  const liveMacos = layout === "darwin/2" && !recorded;
   const jobs = selected.map(name => ({
     name,
     duration: placementDuration(name, platform, total, measured, replay, blacksmithWeights),
@@ -731,7 +783,8 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     if (layout === "win32/12") return Number(windowsAnchors.includes(name));
     if (layout === "win32/6") return Number(blacksmithWindowsAnchors.includes(name));
     // Place the common anchor before its two neighbors on the two-shard layout.
-    if (layout === "darwin/2") return name === supervisorSuites[0] ? 2 : Number(blacksmithMacosAnchors.has(name));
+    if (layout === "darwin/2") return name === supervisorSuites[0] ? 2 :
+      Number(blacksmithMacosAnchors.has(name) || (liveMacos && macosReviewPair.includes(name)));
     if (layout !== "darwin/4") return 0;
     if (macosFourShardAnchors.has(name)) return 2;
     // Reserve room for Read-Only Review before its other exclusions fill the eligible shards.
@@ -813,9 +866,11 @@ export function partitionTestFiles(filenames, total, platform = process.platform
     const balanced = balanceShardLoads(other, jobs, groups, { twoLanes: true });
     return [...bins.slice(0, ticks.length).map(bin => bin.files.sort()), ...balanced];
   }
-  placeJobs(jobs, bins, separate, together, layout);
-  if (layout === "darwin/2") balanceMacosReplay(bins, separate, together);
-  return bins.map(bin => bin.files.sort());
+  const groups = liveMacos ? [...separate, macosReviewPair] : separate;
+  placeJobs(jobs, bins, groups, together, layout);
+  if (layout === "darwin/2") balanceMacosReplay(bins, groups, together);
+  const result = liveMacos ? refineMacosPlacement(bins, jobs, groups) : bins;
+  return result.map(bin => bin.files.sort());
 }
 
 const usage = [
