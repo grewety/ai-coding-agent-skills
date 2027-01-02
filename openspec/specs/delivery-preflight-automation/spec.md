@@ -176,35 +176,6 @@ The local gate SHALL statically inspect changed top-level `scripts/*.mjs` and pa
 - **WHEN** guarded reading fails because the changed path is unsafe, non-regular, unreadable or changed during the read
 - **THEN** report the path and inspection failure without a byte-limit diagnostic, failing top-level inspection and warning only for packaged scripts
 
-### Requirement: Limit packaged skill entry files
-
-Candidate preflight SHALL measure every complete packaged SKILL.md in UTF-8 bytes, including frontmatter. It SHALL use the same byte and line ceilings for all skills and allow reductions without a limit change. It SHALL retain the independent reviewer character limit and report the path, measured size, ceiling and unit for size diagnostics.
-
-#### Scenario: Default warning and failure boundaries
-
-- **WHEN** any skill measures 20,399, 20,400, 24,000 or 24,001 bytes
-- **THEN** the byte check passes silently at 20,399, emits a packages warning in headroomAlerts at 20,400 and 24,000, and fails at 24,001
-
-#### Scenario: OpenSpec Delivery matches its ceiling
-
-- **WHEN** openspec-delivery measures exactly 24,000 bytes
-- **THEN** the byte check passes with a headroom warning
-
-#### Scenario: OpenSpec Delivery cannot grow
-
-- **WHEN** openspec-delivery exceeds the common ceiling at 24,001 bytes
-- **THEN** preflight fails
-
-#### Scenario: A reduction leaves unused space
-
-- **WHEN** a skill shrinks below its warning threshold
-- **THEN** the byte check passes silently and leaves the shared ceiling unchanged
-
-#### Scenario: Reviewer character checks remain independent
-
-- **WHEN** autonomous-implementation-review stays below the byte warning threshold
-- **THEN** its character check still warns from 5,800 through 6,499 characters and fails above 6,499
-
 ### Requirement: Calibrated test inventory
 
 The local candidate gate SHALL compare top-level `tests/*.test.mjs` names with both win32 and darwin tables in `scripts/shard-weights.json` without executing tests.
@@ -269,3 +240,27 @@ Live delivery, offline replay and Supervisor resume SHALL use one validated deci
 #### Scenario: Publication hold
 - **WHEN** any deferred ID lacks independent resolution on the applicable exact inputs, including after a restart or grant expiry
 - **THEN** show it open and deny publication and finish. Verified closure removes only this hold and grants no publication authority.
+
+### Requirement: Uniform limits for packaged skill entries
+
+Candidate preflight SHALL measure every complete packaged SKILL.md in UTF-8 bytes, including frontmatter. It SHALL use the same byte and line ceilings for all skills and allow reductions without a limit change. It SHALL report the path, measured size, ceiling and unit for size diagnostics.
+
+#### Scenario: Default warning and failure boundaries
+
+- **WHEN** any skill, including `openspec-delivery`, measures 20,399, 20,400, 24,000 or 24,001 bytes
+- **THEN** the byte check passes silently at 20,399, emits a packages warning in headroomAlerts at 20,400 and 24,000, and fails at 24,001
+
+#### Scenario: A reduction leaves unused space
+
+- **WHEN** a skill shrinks below its warning threshold
+- **THEN** the byte check passes silently and leaves the shared ceiling unchanged
+
+#### Scenario: Reviewer character counts are informational
+
+- **WHEN** preflight measures the reviewer entry or its Herdr adapter section
+- **THEN** character counts SHALL never trigger warnings or failures. Missing required Herdr anchors SHALL fail validation.
+
+#### Scenario: Reviewer entry has no character quota
+
+- **WHEN** an otherwise valid `autonomous-implementation-review/SKILL.md` has 7,000 ASCII characters across 200 physical lines
+- **THEN** the entry passes silently in source and distribution. The common 24,000-byte and 500-physical-line ceilings and Claude's 200-character description limit still apply. A 501-line entry of the same byte length fails.
