@@ -387,8 +387,10 @@ remaining minutes, deadline and non-cycle stops before requesting a decision.
    a valid, unused `assessment.evidence` digest and explicit `actual.packets === 0`
    for controls. Replay does not read the report contents. Retain the hold on
    missing or conflicting evidence.
-   Charge actual minutes, tokens and applicable USD. Keep packet and cycle
-   ceilings unchanged. A full budget may still block the initial reservation.
+   Charge actual minutes, packets (zero for verified controls), `runTokens`,
+   `changeTokens` and applicable USD; release `invocationTokens` holds in full
+   at settlement. Keep packet and cycle ceilings unchanged. A full budget may
+   still block the initial reservation.
 3. Request only the required cycle increments or a disposition for each eligible
    Low. Show the open IDs on the conditional approval card. Local work needs
    separate matching authority. Never report conditional acceptance as clean.
