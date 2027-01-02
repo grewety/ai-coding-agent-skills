@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readSync, realpathSync,
+  closeSync, readdirSync, constants, fstatSync, linkSync, lstatSync, openSync, readSync, realpathSync,
   fsyncSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual as equal, parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+import { grantDigest, validatedGrant } from "./wave-train-lifecycle.mjs";
+import { effectiveBounds } from "./wave-train-extensions.mjs";
 import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
-import { readBytes, recoverPublishedStage, sameNode, unlinkPublishedStage, verifyPrivateDirectory } from "./record-io.mjs";
+import {
+  parseRecordJson, publishBytes, withPrivateRecordUpdate, readBytes, recoverPublishedStage,
+  sameNode, unlinkPublishedStage, verifyPrivateDirectory,
+} from "./record-io.mjs";
 
 const limit = 64 * 1024;
 const sha = /^[0-9a-f]{40}$/;
@@ -35,7 +40,7 @@ function fields(value, required, optional = []) {
     Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
 }
 
-function utc(value) {
+export function utc(value) {
   const match = typeof value === "string" && /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/.exec(value);
   if (!match) return NaN;
   const canonical = `${match[1]}.${(match[2] ?? "").padEnd(3, "0")}Z`;
@@ -535,4 +540,273 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 } catch (error) {
   process.stderr.write(`handover-write: ${error.message}\n`);
   process.exitCode = 1;
+}
+
+// Batch evidence is stricter than legacy manual handover reads.
+export function privateEvidence(file, optional = false) {
+  const parent = verifyPrivateDirectory(path.dirname(file));
+  if (process.platform !== "win32") need((parent.mode & 0o777n) === 0o700n, "Directory mode");
+  const bytes = readBytes(file, limit, { missing: optional, ownerOnly: true });
+  return bytes && parseRecordJson(bytes);
+}
+
+function entries(directory) {
+  verifyPrivateDirectory(directory);
+  return readdirSync(directory, { withFileTypes: true }).map(entry => {
+    need(entry.isDirectory() || entry.isFile(), "Unsafe history entry");
+    return { name: entry.name, directory: entry.isDirectory(), file: path.join(directory, entry.name) };
+  });
+}
+
+export const safeText = value => typeof value === "string" && value.trim() === value && value.length &&
+  !/[\p{Cc}\u2028\u2029]/u.test(value);
+
+export function readBound(file, digest) {
+  const value = privateEvidence(file);
+  const bytes = readBytes(file, 65536, { ownerOnly: true });
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  need(actual === digest && equal(parseRecordJson(bytes), value), "Seal changed");
+  return value;
+}
+
+export function waveState(batch, observation) {
+  batch.reason = "authority";
+  const { root, request, launch } = batch;
+  const { project, wave_id, slots } = request;
+  const now = Date.now();
+  need(typeof observation.wave_train === "boolean" && typeof observation.claim_wave_train === "boolean",
+    "Unclear wave bounds");
+  let grant;
+  if (observation.wave_train || observation.claim_wave_train) {
+    const raw = readBound(path.join(root, "grant.json"), observation.grant_sha256);
+    grant = coreGrantBounds(root, raw, observation, launch);
+    need(grant.project === project && grant.grant_id === observation.grant_id && safeText(grant.grant_id) &&
+      utc(grant.deadline) === utc(observation.deadline) && utc(grant.deadline) > now && utc(grant.issued_at) <= now &&
+      grant.revoked !== true && observation.grant_current === true && (!launch || observation.route_separated === true) &&
+      ["auto_promote", "auto_approve"].every(key => typeof grant[key] === "boolean" &&
+        grant[key] === observation[key]) && !["change_id", "phase", "action", "decision", "grants",
+        "decision_id", "approval", "planCommit", "candidate"].some(key => Object.hasOwn(grant, key)),
+      "Wave-Train authority");
+    if (launch) need(Number.isSafeInteger(grant.waves_remaining) && grant.waves_remaining >= 0 &&
+      observation.dedicated === true, "Wave ceiling");
+  }
+  if (!launch) return { grant };
+  batch.reason = "history";
+  const state = batch.readHistory(root, project, grant, now);
+  const start = state.byWave.get(wave_id);
+  if (start) {
+    need(start.route !== "tick" && start.grant_id === (grant?.grant_id ?? null) &&
+      slots.every(slot => start.changes.includes(slot.change_id)) &&
+      (batch.start ? equal(start, batch.start) : observation.recovery === true &&
+        safeText(observation.recovery_reference) && observation.recovery_reference !== observation.reference &&
+        observation.reconciled === true), "Wave already started");
+  } else {
+    need(!batch.start && !observation.recovery && (!grant || state.consumed < grant.waves_remaining),
+      "No capacity or missing start");
+  }
+  if (grant) need(state.consumed <= grant.waves_remaining, "Contradictory balance");
+  return { ...state, start, grant };
+}
+
+// Canonical runner grants use epoch times and immutable ceilings. Only the
+// independently verified extension ledger may increase the effective limits.
+export function coreGrantBounds(root, raw, observation, launch) {
+  const canonical = ["schema_version", "issued_at_ms", "expires_at_ms", "max_wall_hours",
+    "max_waves", "auto_promote_loop_improvements", "pause_file"].some(key => Object.hasOwn(raw, key));
+  if (!canonical) return raw;
+  const grant = validatedGrant(raw);
+  need(!grant.decisionRecordsRoot || grant.decisionRecordsRoot === root, "Wrong decision root");
+  for (const name of ["wave-train.pause", grant.pause_file]) {
+    need(!lstatSync(path.join(root, name), { throwIfNoEntry: false }), "Paused");
+  }
+  const bounds = effectiveBounds(root, grant, grantDigest(grant), observation.extension_receipt);
+  const deadline = Math.min(grant.expires_at_ms, bounds.deadline);
+  const promote = grant.auto_promote_loop_improvements;
+  need((!Object.hasOwn(raw, "issued_at") || utc(raw.issued_at) === grant.issued_at_ms) &&
+    (!Object.hasOwn(raw, "deadline") || utc(raw.deadline) === deadline) &&
+    (!Object.hasOwn(raw, "auto_promote") || raw.auto_promote === promote) &&
+    (!Object.hasOwn(raw, "auto_approve") || typeof raw.auto_approve === "boolean"), "Conflicting grant bounds");
+  if (launch && Object.hasOwn(raw, "waves_remaining")) {
+    need(raw.waves_remaining === bounds.max_waves, "Conflicting wave ceiling");
+  }
+  return { ...raw, issued_at: new Date(grant.issued_at_ms).toISOString(),
+    deadline: new Date(deadline).toISOString(), auto_promote: promote, auto_approve: raw.auto_approve ?? false,
+    waves_remaining: bounds.max_waves };
+}
+
+function tickStart(file, name, project, validateWave) {
+  const checkpoint = validateWave(parseRecordJson(readBytes(file, 1024 * 1024, { ownerOnly: true })));
+  const { grant_id, wave_id, wave_ordinal, started_at, members } = checkpoint;
+  need(wave_id === grant_id + "-wave-" + wave_ordinal && name === wave_id + ".json", "Tick wave identity");
+  return { project, wave_id, grant_id, route: "tick", created_at: started_at,
+    changes: members.map(member => member.change_id) };
+}
+
+function collectHistory(root, project, changeOnly, validateWave) {
+  const launches = [], handovers = [], retirements = [], starts = [], attempts = [];
+  function scan(directory, change) {
+    for (const entry of entries(directory)) {
+      if (entry.directory) {
+        if (["launch-history", "attempts", "history"].includes(entry.name)) scan(entry.file, change);
+        continue;
+      }
+      const history = ["launch-history", "attempts", "history"].includes(path.basename(directory));
+      if (!history && !/^(?:launch|driver-handover|driver-retirement|launch-history|session-binding|attempt-.*|launch-.*)\.json$/.test(entry.name)) continue;
+      const record = privateEvidence(entry.file);
+      for (const row of Array.isArray(record) ? record : [record]) {
+        need(row.change_id === change, "History change differs");
+        if (entry.name === "driver-handover.json") handovers.push(row);
+        else if (entry.name === "driver-retirement.json") retirements.push(row);
+        else if (entry.name.startsWith("attempt-")) attempts.push(row);
+        else launches.push(row);
+      }
+    }
+  }
+  if (changeOnly) {
+    scan(path.join(root, changeOnly), changeOnly);
+    const nested = path.join(root, "changes", changeOnly);
+    if (lstatSync(nested, { throwIfNoEntry: false })) scan(nested, changeOnly);
+    return { launches, handovers, retirements, starts, attempts };
+  }
+  for (const item of entries(root)) {
+    if (item.name === "waves") {
+      for (const wave of entries(item.file)) {
+        if (!wave.directory) {
+          if (/-wave-[0-9]+\.json$/.test(wave.name)) {
+            starts.push(tickStart(wave.file, wave.name, project, validateWave));
+            continue;
+          }
+          need(/(?:index|ledger).*\.json$/.test(wave.name), "Unknown wave index");
+          launches.push(...privateEvidence(wave.file));
+          continue;
+        }
+        const start = privateEvidence(path.join(wave.file, "wave-launch.json"), true);
+        if (start) {
+          need(start.wave_id === wave.name, "Start identity");
+          starts.push(start);
+        }
+        for (const file of entries(wave.file)) {
+          if (/(?:index|ledger).*\.json$/.test(file.name)) launches.push(...privateEvidence(file.file));
+        }
+      }
+    } else if (item.name === "changes") {
+      for (const change of entries(item.file)) {
+        if (change.directory) scan(change.file, change.name);
+      }
+    } else if (item.directory && changeId.test(item.name)) scan(item.file, item.name);
+    else if (/wave.*(?:index|ledger)/.test(item.name)) launches.push(...privateEvidence(item.file));
+  }
+  return { launches, handovers, retirements, starts, attempts };
+}
+
+export function relayHistory(root, project, change, now) {
+  const history = collectHistory(root, project, change);
+  return reconcileWaveHistory(root, project, null, now, history).records;
+}
+
+// The tick runner imports the Core launcher through the decision bridge.
+// Resolve its validator after CLI initialization, before taking the dispatch lock.
+export async function launchHistoryReader() {
+  const { validateWave } = await import("./runner-custody.mjs");
+  return (root, project, grant, now) => reconcileWaveHistory(root, project, grant, now,
+    collectHistory(root, project, undefined, validateWave));
+}
+
+export function reconcileWaveHistory(root, project, grant, now, history) {
+  const { launches, handovers, retirements, starts, attempts } = history;
+  const byWave = new Map(), byAttempt = new Map(), sessions = new Map();
+  let consumed = 0;
+  for (const start of starts) {
+    need(start.project === project && text(start.wave_id) && !byWave.has(start.wave_id) &&
+      utc(start.created_at) <= now && Array.isArray(start.changes) && start.changes.length, "Invalid wave start");
+    byWave.set(start.wave_id, start);
+    if (grant && start.grant_id === grant.grant_id) {
+      need(start.route !== "tick" && utc(start.created_at) >= utc(grant.issued_at), "Invalid dedicated start");
+      consumed++;
+    } else if (grant) need(utc(start.created_at) < utc(grant.issued_at), "Mixed wave routes");
+  }
+  for (const record of [...launches, ...attempts]) {
+    const time = utc(record.created_at);
+    need(time <= now && matches(changeId, record.change_id) && text(record.attempt) &&
+      text(record.phase) && text(record.wave_id), "Unverified launch");
+    const start = byWave.get(record.wave_id);
+    if (grant && !(time < utc(grant.issued_at) && record.grant_id !== grant.grant_id &&
+      (text(record.grant_id) || ["manual", "legacy"].includes(record.route) ||
+        (record.grant_id === null && start?.grant_id === null && !Object.hasOwn(record, "route"))))) {
+      need(start && record.grant_id === grant.grant_id && start.grant_id === grant.grant_id,
+        "Missing start or mixed route");
+    }
+    if (start) need(start.grant_id === record.grant_id && utc(start.created_at) <= time &&
+      start.changes.includes(record.change_id), "Conflicting start");
+    if (record.session) {
+      need(!sessions.has(record.session) || sessions.get(record.session) === record.attempt, "Reused session");
+      sessions.set(record.session, record.attempt);
+    }
+    const old = byAttempt.get(record.attempt);
+    if (old) {
+      for (const key of ["change_id", "phase", "base", "wave_id", "grant_id", "route", "created_at", "session", "retired", "retired_at"]) {
+        if (Object.hasOwn(old, key) && Object.hasOwn(record, key)) need(old[key] === record[key], "Conflicting history");
+      }
+    }
+    byAttempt.set(record.attempt, { ...old, ...record });
+  }
+  const records = [...byAttempt.values()];
+  for (const hand of handovers) {
+    const matches = records.filter(row => row.change_id === hand.change_id &&
+      (!hand.attempt || row.attempt === hand.attempt) && (!hand.session || row.session === hand.session) &&
+      (hand.attempt || hand.session || (row.session && row.binding?.id === row.session &&
+        row.binding.attempt === row.attempt && utc(row.created_at) <= utc(hand.updated_at) &&
+        (!row.retired_at || utc(hand.updated_at) <= utc(row.retired_at)))));
+    need(matches.length === 1 && utc(hand.updated_at) >= utc(matches[0].created_at) &&
+      utc(hand.updated_at) <= now && ["grant_id", "wave_id"].every(key =>
+        !Object.hasOwn(hand, key) || matches[0][key] === hand[key]), "Ambiguous handover");
+  }
+  for (const retirement of retirements) {
+    const source = byAttempt.get(retirement.attempt);
+    need(source && source.phase === retirement.phase && source.change_id === retirement.change_id &&
+      retirement.retired === true && source.retired !== false &&
+      (!source.retired_at || source.retired_at === retirement.retired_at), "Retirement conflict");
+    Object.assign(source, { retired: true, retired_at: retirement.retired_at });
+  }
+  for (const row of records) {
+    if (row.retired || row.retired_at) need(row.retired === true && utc(row.retired_at) >= utc(row.created_at) &&
+      utc(row.retired_at) <= now, "Invalid retirement");
+  }
+  return { records, byWave, consumed };
+}
+
+export function admitRelay(value, checkpoint, proof, now) {
+  const { change_id, head, stage, planCommit, planDigest } = checkpoint;
+  need(Buffer.byteLength(JSON.stringify(value) + "\n") <= limit, "Decision size");
+  handover(checkpoint, change_id);
+  need(["ready", "blocked"].includes(checkpoint.state) && matches(sha, head) &&
+    utc(checkpoint.updated_at) <= utc(value.issued_at), "Stale checkpoint");
+  const expected = { change_id, stage, planCommit, planDigest, candidate: head };
+  need(compareDecision(value, expected, now, decision.freshness.defaultSeconds).status === "current" &&
+    value.change_id === change_id && proof.change_id === change_id && proof.action === value.action &&
+    proof.stage === stage && proof.head === head && proof.decision_id === value.decision_id &&
+    proof.approved === true && proof.remaining === true && utc(proof.expires_at) > now &&
+    utc(proof.issued_at) <= utc(value.issued_at) && proof.revoked === false, "Decision authority");
+  if (stage === "freeze-ready") need(proof.planCommit === planCommit && proof.planDigest === planDigest,
+    "Wrong plan");
+  if (value.action === "finish") need(proof.finish === true && proof.candidate === head, "Finish grant");
+  if (["approve-and-run", "retry"].includes(value.action)) need(proof.execution === true, "Execution grant");
+  need(text(proof.reference) && text(proof.grantReference) && proof.reference !== proof.grantReference,
+    "Separate grants required");
+}
+
+export function publishRelay(root, value, beforePublish) {
+  const file = pathname(root, value.change_id, "supervisor-decision.json");
+  const bytes = Buffer.from(JSON.stringify(value) + "\n");
+  need(bytes.length <= limit && validDecision(value), "Invalid decision");
+  const key = createHash("sha256").update(value.decision_id).digest("hex");
+  withPrivateRecordUpdate(file, () => {
+    const prior = privateEvidence(file, true);
+    need(!prior || (validDecision(prior) && prior.change_id === value.change_id &&
+      prior.decision_id !== value.decision_id && utc(prior.issued_at) < utc(value.issued_at)), "Decision replay");
+    beforePublish();
+    publishBytes(path.join(root, "decision-" + key + ".json"), bytes);
+    publishBytes(file, bytes, { replace: true, beforePublish });
+    need(readBytes(file, limit, { ownerOnly: true }).equals(bytes), "Decision readback");
+  });
 }

@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,39 @@ const changeId = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 const sha = /^[0-9a-f]{40}$/;
 const control = /[\p{Cc}]/u;
 const agents = new Set(["codex", "claude", "agy", "grok", "hermes"]);
+
+// The host qualifies an idle footer for the selected client. Earlier output is never readiness.
+export function coreScreenReady(text, marker) {
+  if (typeof text !== "string" || typeof marker !== "string" || !marker.trim() || control.test(marker)) return false;
+  const lines = stripVTControlCharacters(text).trimEnd().split(/\r?\n/);
+  if (lines.pop().trim() !== marker.trim()) return false;
+  // Only inspect the bottom prompt and adjacent menu rows. Checkpoint prose is transcript history.
+  const prompt = lines.slice(-12).map(line => line.replace(/^[\s│┃]+/u, "").trimEnd());
+  const cursor = /^[›❯>]\s*/u;
+  const option = /^(?:\d+[.)]\s*)?(?:yes|no|allow|deny|approve|decline|confirm|trust)\b/i;
+  const composer = prompt.findLastIndex(row => cursor.test(row) && !option.test(row.replace(cursor, "")));
+  // A working agent can keep the composer and idle footer visible below its status.
+  const busy = /^(?:[•✻✶✳✽✢·*](?:.*[•·(])?\s*)?esc to (?:interrupt|cancel)\b/i;
+  const busyHint = /\([^()\n]*\besc to (?:interrupt|cancel)\b/i;
+  const modalHeaders = [
+    /^(?:do you trust|i trust|yes,? i trust|workspace trust|trust and continue|untrusted)\b/i,
+    /^trust\b.{0,100}\b(?:folder|directory|workspace|files?|project|repository|authors?|contents?)\b/i,
+    /^(?:permission required|grant permission|requesting permission|confirmation required)\b/i,
+    /^(?:allow (?:once|always|this)|always allow|press enter to (?:confirm|proceed))\b/i,
+    /^allow\b.*\?/i,
+  ];
+  const activeControls = [
+    option,
+    /\besc to (?:interrupt|cancel)\b/i,
+    /^(?:would you like to|do you want to)\b.*\?/i,
+    /\by\s*\/\s*n\b/i,
+  ];
+  return !prompt.some((row, index) => {
+    const line = row.replace(cursor, "");
+    return busy.test(line) || busyHint.test(line) || modalHeaders.some(pattern => pattern.test(line)) ||
+      (index >= composer && activeControls.some(pattern => pattern.test(line)));
+  });
+}
 
 function need(condition, message) {
   if (!condition) throw new Error(message);
@@ -387,7 +421,7 @@ function wikiAbsence(vault, brief, records, legacy, config, explicit, structural
   }
 }
 
-function wikiHeader(file, privateNote = false, brief = false) {
+export function wikiHeader(file, privateNote = false, brief = false) {
   const bytes = readBytes(file, 1024 * 1024);
   const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
@@ -708,11 +742,10 @@ export function prepareDriverPrompt(prompt, options) {
   return storeDriverBrief(prompt, options).pointer;
 }
 
-export function storeDriverBrief(prompt, { recordsRoot, change, request, quoting, verifyWindows } = {}) {
+export function renderDriverBrief(prompt, { recordsRoot, change, request, quoting } = {}) {
   verifyPrompt(prompt);
   if (!["powershell", "posix"].includes(quoting)) throw new Error("Private prompt transport qualification is missing");
   const directory = driverBriefDirectory({ recordsRoot, change, request });
-  const verify = () => verifyPrivateDirectory(directory, verifyWindows);
   const requestId = createHash("sha256").update(request).digest("hex");
   const filename = path.join(directory, "brief-" + requestId + ".txt");
   if (/\p{Cc}/u.test(filename)) throw new Error("Invalid private prompt path");
@@ -723,6 +756,13 @@ export function storeDriverBrief(prompt, { recordsRoot, change, request, quoting
   if (pointer.length > promptLimit || bytes.length > recordLimit) {
     throw new Error("Private brief or rendered pointer exceeds its limit");
   }
+  return { file: filename, pointer };
+}
+
+export function storeDriverBrief(prompt, options = {}) {
+  const { file: filename, pointer } = renderDriverBrief(prompt, options);
+  const bytes = Buffer.from(prompt);
+  const verify = () => verifyPrivateDirectory(path.dirname(filename), options.verifyWindows);
   verify();
   try {
     publishBytes(filename, bytes, { beforePublish: verify });

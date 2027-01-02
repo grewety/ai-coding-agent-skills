@@ -787,6 +787,26 @@ fixtureTest("Driver handover CLI validates before atomic replacement and reads d
     updated_at: "2026-01-12T12:00:00Z",
   };
   const publish = (record) => run(process.execPath, [...args, "--json", JSON.stringify(record)]);
+  await t.test("Relay authority matches the plan and survives no publication drift", async () => {
+    const { admitRelay, publishRelay } = await loadSupervisor("handover-write");
+    const decision = { schema_version: 1, change_id: exampleId, decision_id: "bound", action: "approve-and-run",
+      issued_at: "2026-01-12T12:01:00Z", planCommit: head, planDigest };
+    const now = Date.parse(decision.issued_at);
+    const proof = { ...decision, stage: input.stage, head, execution: true, approved: true, revoked: false,
+      expires_at: "2026-01-12T12:15:00Z", remaining: true, reference: "approval", grantReference: "local" };
+    admitRelay(decision, input, proof, now);
+    for (const patch of [{ execution: false }, { revoked: true }, { planDigest: digest("wrong") },
+      { grantReference: "approval" }, { change_id: "other" }, { remaining: false }]) {
+      assert.throws(() => admitRelay(decision, input, { ...proof, ...patch }, now));
+    }
+    for (const time of [now - 1, now + 360001]) assert.throws(() => admitRelay(decision, input, proof, time));
+    let calls = 0;
+    assert.throws(() => publishRelay(root, decision, () => {
+      if (++calls === 2) throw new Error("expired");
+    }), /expired/);
+    assert.equal(fs.existsSync(path.join(dir, "supervisor-decision.json")), false);
+    assert.throws(() => publishRelay(root, decision, () => {}));
+  });
   const decision = (at = "2026-01-12T12:01:00Z", digest = planDigest) => JSON.parse(run(process.execPath, [
     ...args, "--read-decision", "--at", at, "--max-age-seconds", "180", "--stage", "freeze-ready",
     "--plan-commit", head, "--plan-digest", digest,

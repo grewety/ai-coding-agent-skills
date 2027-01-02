@@ -1357,6 +1357,64 @@ testBeforeClaim([["rollback"]]);
 testRunnerSettlement();
 
 fixtureTest("Core retirement removes only the owned terminal and quarantines eligible scratch", async t => {
+  await t.test("Core grant bounds follow the sealed runner extension receipt and pause", async t => {
+    const { coreGrantBounds } = await loadSupervisor("handover-write");
+    const { grantDigest } = await loadSupervisor("wave-train-lifecycle");
+    const { recordExtension } = await loadSupervisor("wave-train-extensions");
+    const directory = privateFixtureDirectory(await scratch(t));
+    const issued = Date.now() - 1000;
+    const grant = { schema_version: 1, project: "mock", grant_id: "train", issued_at_ms: issued,
+      expires_at_ms: issued + 10800000, max_waves: 1, max_wall_hours: 1, pause_file: "pause-train",
+      auto_promote_loop_improvements: true };
+    const grant_sha256 = grantDigest(grant);
+    const { receipt } = recordExtension({ directory, grant, changeId: exampleId, extendHours: 1, extendWaves: 1,
+      readAuthority: () => ({ authorized: true, revoked: false, grant_sha256, change_id: exampleId,
+        directory, hours: 1, waves: 1, reference: "test", expires_at_ms: grant.expires_at_ms }) }, grant_sha256);
+    const observation = { extension_receipt: receipt };
+    const bounds = coreGrantBounds(directory, grant, observation, true);
+    assert.equal(bounds.waves_remaining, 2);
+    assert.equal(bounds.deadline, new Date(issued + 7200000).toISOString());
+    assert.equal(bounds.auto_promote, true);
+    assert.equal(bounds.auto_approve, false);
+    assert.throws(() => coreGrantBounds(directory, { ...grant, waves_remaining: 1 }, observation, true));
+    assert.equal(coreGrantBounds(directory, { ...grant, waves_remaining: 0 }, observation, false).deadline,
+      bounds.deadline);
+    fs.writeFileSync(path.join(directory, grant.pause_file), "paused", { mode: 0o600 });
+    assert.throws(() => coreGrantBounds(directory, grant, observation, false), /Paused/);
+  });
+  await t.test("Wave accounting excludes verified legacy launches without starts", async () => {
+    const { reconcileWaveHistory } = await loadSupervisor("handover-write");
+    const now = Date.now();
+    const at = seconds => new Date(now + seconds * 1000).toISOString();
+    const grant = { grant_id: "bounded", issued_at: at(-20), waves_remaining: 2 };
+    const legacy = { change_id: exampleId, phase: "planning", wave_id: "legacy", route: "manual",
+      session: "prior", attempt: "old", created_at: at(-30) };
+    const first = { change_id: "another-" + "0".repeat(26), phase: "planning", wave_id: "first",
+      session: "active", attempt: "new", grant_id: grant.grant_id, created_at: at(-9) };
+    const start = { project: "alpha", grant_id: grant.grant_id, wave_id: "first", created_at: at(-10),
+      changes: [first.change_id] };
+    const history = { launches: [legacy, first], starts: [start], attempts: [], retirements: [],
+      handovers: [legacy, first].map(({ change_id, session }) => ({ change_id, session, updated_at: at(-1) })) };
+    const balance = () => grant.waves_remaining - reconcileWaveHistory("", "alpha", grant, now, history).consumed;
+    const { route, ...oldManual } = legacy;
+    history.launches[0] = { ...oldManual, grant_id: null };
+    assert.throws(balance);
+    history.starts.push({ ...start, wave_id: legacy.wave_id, grant_id: null, created_at: at(-31),
+      changes: [legacy.change_id] });
+    assert.equal(balance(), 1);
+    history.starts.pop();
+    history.launches[0] = legacy;
+    assert.equal(balance(), 1);
+    history.starts.push({ ...start, wave_id: "second", created_at: at(-1) });
+    assert.equal(balance(), 0);
+    for (const patch of [{ created_at: grant.issued_at }, { created_at: "unknown" }, { grant_id: "bounded" }]) {
+      history.launches[0] = { ...legacy, ...patch };
+      assert.throws(balance);
+    }
+    history.launches[0] = legacy;
+    history.handovers[0].session = "wrong";
+    assert.throws(balance);
+  });
   const { retireDriver } = await loadSupervisor("driver-retirement");
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "retirement-")));
   t.after(() => removeScratch(root));

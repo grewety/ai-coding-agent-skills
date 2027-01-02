@@ -4,6 +4,8 @@
 
 ### Features
 
+- Launch approved Herdr Core waves with `--wave-launch` and relay independent decisions with `--batch-grant` in `release-train-supervisor` 1.39.0 (`delivery-operations` 1.72.0). Qualify the project reader before dispatch (#1317).
+
 - Review small edits in oversized top-level `tests/*.mjs` files with full-source scanning, bounded context and every changed hunk in `autonomous-implementation-review` 0.44.4 and `autonomous-orchestration` 1.34.4 (#1322).
 
 - Pause and resume one project’s Wave-Train with private marker controls in wiki-delivery-sync and @grewety/delivery-wiki 1.52.0 (delivery-operations 1.71.0). Existing dispatch gates remain in force (#1318).

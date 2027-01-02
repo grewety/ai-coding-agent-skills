@@ -395,7 +395,8 @@ fixtureTest("quiet Driver guidance reserves operator attention for Supervisor de
   }
 });
 
-fixtureTest("Core Driver placement verifies the caller, quiet argv and launched handle", async () => {
+fixtureTest("Core Driver placement verifies the caller, quiet argv and launched handle", async t => {
+  await t.test("Core waves and decisions admit every slot before effects", checkCoreBatch);
   const { launchCoreDriver, windowsCoreExecutable } = await loadSupervisor("herdr-core-launch");
   const caller = { address: "t1", state: "live", labels: {
     "herdr.space": "alpha", "ovis.workspace": "Team One", "herdr.tab": "ignore", "herdr.seen": "1",
@@ -505,9 +506,13 @@ fixtureTest("symlinked Core CLI runs its entrypoint and Windows keeps the proven
   const scripts = fileURLToPath(new URL("release-train-supervisor/scripts", skills));
   const link = path.join(root, "linked-scripts");
   await symlink(scripts, link, process.platform === "win32" ? "junction" : "dir");
-  const cli = childProcess.spawnSync(process.execPath, [path.join(link, "herdr-core-launch.mjs")], { encoding: "utf8" });
-  assert.equal(cli.status, 1);
-  assert.match(cli.stderr, /Usage: herdr-core-launch/);
+  for (const flags of [[], ["--json"], ["--dry-run"]]) {
+    const cli = childProcess.spawnSync(process.execPath, [path.join(link, "herdr-core-launch.mjs"), ...flags],
+      { encoding: "utf8" });
+    assert.equal(cli.status, 1);
+    assert.match(cli.stderr, /Usage: herdr-core-launch/);
+    assert.equal(cli.stdout, "");
+  }
 
   const { runCoreLifecycle } = await loadSupervisor("herdr-windows-run");
   const request = { name: "fixture", profile: "regular", direct: true, space: "alpha", attempt: "one",
@@ -686,3 +691,365 @@ testRestartCustody();
 
 fixtureTest("pipeline policy: mandatory gate timeout", testPolicyTimeout);
 fixtureTest("pipeline policy: Windows approval replacement", testPolicyCustody);
+
+async function checkCoreBatch(t) {
+  const { runCoreBatch } = await loadSupervisor("herdr-core-launch");
+  const { coreScreenReady } = await loadSupervisor("driver-prompt");
+  const footer = "gpt-5.4 · 100% context left";
+  const history = [
+    "Plan frozen. Waiting for the Supervisor to approve the plan.",
+    "Checkpoint written. Awaiting operator confirmation before finish.",
+    "1. Approve the plan",
+    "Approve the plan?",
+  ].join("\n");
+  const readyScreen = "› Implement a feature\n" + footer;
+  const working = "• Working (3s • esc to interrupt)\n\n› Implement a feature\n\n" + footer;
+  const approval = "Approve this command?\n❯ Yes\n  No\n" + footer;
+  await t.test("busy rows remain visible above bordered and multiline composers", () => {
+    const starting = "• Starting MCP servers (0/2) (1s • esc to interrupt)";
+    const thinking = "✻ Thinking… (12s · esc to interrupt)";
+    assert.equal(coreScreenReady(working, footer), false);
+    for (const status of [starting, "◦ Working (3s • esc to interrupt)", "⠋ Thinking... (esc to cancel, 3s)",
+      "✦ Loading (esc to interrupt)", "… Working (2s · esc to cancel)"]) {
+      assert.equal(coreScreenReady(status + "\n\n" + readyScreen, footer), false, status);
+    }
+    for (const box of ["\n\n────\n❯\n────\n", "\n\n────\n\n❯\n\n\n────\n\n"]) {
+      assert.equal(coreScreenReady(thinking + box + "  ? for shortcuts", "? for shortcuts"), false);
+    }
+    assert.equal(coreScreenReady("• The shortcut is esc to interrupt.\n" + readyScreen, footer), true);
+  });
+  await t.test("menu selectors cannot establish an idle composer", () => {
+    assert.equal(coreScreenReady(approval, footer), false);
+    for (const menu of ["Do you want to proceed?\n❯ Yes\n  No", "› Allow\n  Deny", "> No", "Yes\nNo",
+      "❯ PostgreSQL\n  SQLite\nEnter to select · Esc to cancel",
+      "❯ 1. Yes\n  2. No", "❯ Allow this action\n  Deny"]) {
+      assert.equal(coreScreenReady(menu + "\n" + footer, footer), false, menu);
+    }
+  });
+  for (const [agent, composer, marker, prompts] of [
+    ["codex", "› Implement a feature", footer, ["Do you trust the contents of this directory?"]],
+    ["claude", "❯", "? for shortcuts", ["Do you trust the files in this folder?", "Yes, I trust this folder"]],
+    ["agy", "> Ask anything", "AgY · idle", ["Trust this workspace?", "Do you trust the authors of these files?"]],
+  ]) {
+    await t.test(agent + " requires its qualified composer without a modal", () => {
+      const idle = composer + "\r\n  \x1b[32m" + marker + "\x1b[0m  \n";
+      assert.equal(coreScreenReady(idle, marker), true);
+      assert.equal(coreScreenReady(history + "\n" + idle, marker), true);
+      assert.equal(coreScreenReady("Would you like to review the trusted folder?\n" + idle, marker), true);
+      assert.equal(coreScreenReady("❯ Would you like to proceed?\n" + marker, marker), false);
+      assert.equal(coreScreenReady("Trust this folder?\n" + "old output\n".repeat(100) + idle, marker), true);
+      for (const unknown of ["", "Ready", "Loading…", idle + "unknown"]) {
+        assert.equal(coreScreenReady(unknown, marker), false);
+      }
+      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm", "Esc to interrupt", "Esc to cancel"]) {
+        assert.equal(coreScreenReady(prompt + "\n" + idle, marker), false);
+      }
+      for (const option of ["1. Yes, proceed", "Approve the plan?", "Confirm?", "[y/n]"]) {
+        assert.equal(coreScreenReady(option + "\n" + idle, marker), true);
+        assert.equal(coreScreenReady(option + "\n" + marker, marker), false);
+        assert.equal(coreScreenReady(composer + "\n" + option + "\n" + marker, marker), false);
+      }
+      assert.equal(coreScreenReady("❯ 1. Approve the plan\n2. No\n" + marker, marker), false);
+    });
+  }
+  const home = privateFixtureDirectory(await scratch(t));
+  function put(file, content) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const text = typeof content === "string" ? content : JSON.stringify(content);
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    return digest(text);
+  }
+  const root = path.join(home, "records"), vault = path.join(home, "vault");
+  const repository = path.join(home, "repo"), base = "b".repeat(40);
+  fs.mkdirSync(repository);
+  const project = "mock", wave_id = "wave-one";
+  const projectDir = path.join(vault, "projects", project);
+  const binding = { project_key: project, repository_root: repository, records_root: root,
+    repository: "team/mock", project_path: "projects/mock" };
+  put(path.join(vault, "_meta/local.md"), "---\nprojects: " + JSON.stringify([binding]) + "\n---\n");
+  const profile = put(path.join(projectDir, "PROJECT.md"), "---\ntype: project\nrepo: team/mock\n---\n");
+  const started = Date.now() - 5000;
+  const issued_at = new Date(started).toISOString(), expires_at = new Date(started + 360000).toISOString();
+  const grant = { schema_version: 1, project, grant_id: "g1", issued_at_ms: started,
+    expires_at_ms: Date.parse(expires_at), max_waves: 1, max_wall_hours: 1,
+    auto_promote_loop_improvements: false, pause_file: "wave-train.pause" };
+  const selection = { project, grant_id: grant.grant_id, issued_at, deadline: expires_at,
+    auto_promote: false, auto_approve: false, claim_wave_train: true, wave_train: true, grant_current: true,
+    route_separated: true, dedicated: true, wave_id, confirmed: true, paused: false, ready: true, claim: true,
+    leases: true, all_pr_pages_reconciled: true, inventory_complete: true, history_complete: true,
+    expires_at, profile_sha256: profile, origin: "mock", repository: "team/mock", slots: {}, space: "team" };
+  const slots = ["one", "two"].map(name => {
+    const change_id = name + "-" + "0".repeat(26);
+    const brief = path.join(root, "changes", change_id, "phase1-instructions.md");
+    const instructions_sha256 = put(brief, "Private payload for " + name);
+    const brief_sha256 = put(path.join(projectDir, "briefs/now", change_id + ".md"),
+      "---\nchange_id: " + change_id + "\nproject: mock\nlane: now\nscope_paths: " + name + "\n---\n");
+    const slot = { change_id, brief, phase: "phase1", base, agent: "codex",
+      branch: "change/" + change_id, destination: path.join(home, change_id) };
+    selection.slots[change_id] = { ...slot, head: base, initial: true, qualified: true, ready_text: footer, literal_limit: 500,
+      instructions_sha256, brief_sha256, phase_verified: true, authority_sha256: digest(name), reference: name, scope_paths: name, authorized: true, unoccupied: true,
+      issued_at, expires_at, revoked: false, overlap: {}, retired_attempts: [] };
+    return slot;
+  });
+  for (const [a, b] of [slots, [...slots].reverse()]) {
+    selection.slots[a.change_id].overlap[b.change_id] = { result: "pass", primary_disjoint: true,
+      shared: [], peer_sha256: selection.slots[b.change_id].brief_sha256 };
+  }
+  const request = { schema_version: 1, project, wave_id, repository, records_root: root, slots };
+  const file = path.join(home, "request.json");
+  selection.request_sha256 = put(file, request);
+  const trees = new Map(), terminals = [], sends = [], calls = [];
+  let drift = false, fail = false, interrupt = false, pending = false;
+  let main = base, dirty = false, startup = 0, screen = readyScreen;
+  const beforeInput = [];
+  let draftReads = 0;
+  function git(cwd, args) {
+    calls.push(args);
+    const [cmd, op] = args;
+    if (cmd === "remote") return "mock";
+    if (cmd === "status" && dirty) return " M draft";
+    if (args.includes("refs/remotes/origin/main")) return main;
+    if (cmd === "symbolic-ref") return "refs/heads/" + trees.get(cwd);
+    if (cmd === "rev-parse") return op === "--show-toplevel" ? repository :
+      op.startsWith("--path-format") ? "common" : base;
+    if (cmd === "worktree" && op === "list") return [...trees].map(([dir, branch]) =>
+      "worktree " + dir + "\0branch refs/heads/" + branch + "\0\0").join("");
+    if (cmd === "worktree" && op === "add") {
+      assert.equal(args[2], "-b");
+      fs.mkdirSync(args[4]);
+      trees.set(args[4], args[3]);
+    }
+    return "";
+  }
+  function call(args) {
+    calls.push(args);
+    const [cmd, address] = args;
+    if (cmd === "server") return JSON.stringify({ core: { id: "a".repeat(32) }, version: "0.1.23" });
+    if (cmd === "ls") {
+      if (startup === 1) {
+        startup++;
+        return JSON.stringify({ terminals: terminals.map(row => ({ ...row, agent: null })) });
+      }
+      return JSON.stringify({ terminals });
+    }
+    if (cmd === "read") {
+      if (startup === 2) {
+        startup++;
+        return JSON.stringify({ text: "Trust this folder?" });
+      }
+      if (pending && sends.length === 4) {
+        draftReads++;
+        return JSON.stringify({ text: history + "\n› " + sends.at(-1)[2] + "\n" + footer });
+      }
+      return JSON.stringify({ text: screen });
+    }
+    if (cmd === "run") {
+      assert.deepEqual(args.slice(-5), ["--", "codex", "--no-daemon", "-c", "tui.notifications=false"]);
+      const i = terminals.length + 1;
+      const row = { address: "t" + i, agent: "codex", cwd: args[args.indexOf("--cwd") + 1],
+        name: args[args.indexOf("--name") + 1], state: "live", turn: null };
+      terminals.push({ ...row, id: "id-" + i, pid: i, created_ms: Date.now(), foreground: { name: "codex" },
+        labels: { "herdr.space": "team", attempt: args.find(a => a.startsWith("attempt=")).slice(8) } });
+      return JSON.stringify(startup === 1 ? { ...row, agent: null } : row);
+    }
+    if (cmd === "get") {
+      const row = terminals.find(item => item.address === address);
+      return JSON.stringify(drift ? { ...row, pid: 9876 } : row);
+    }
+    if (cmd === "keys") {
+      assert.equal(pending, true);
+      assert.deepEqual(args.slice(1), [address, "enter", "--json"]);
+      assert.deepEqual(calls.at(-2).slice(0, 2), ["read", address]);
+      pending = false;
+      return '{"ok":true}';
+    }
+    if (cmd === "send") {
+      beforeInput.push(calls.at(-2).slice(0, 2));
+      sends.push(args);
+      if (fail) throw new Error("private transcript");
+      return '{"sent":true}';
+    }
+    throw new Error("unexpected command");
+  }
+  const adapters = { env: { HERDR_SUPERVISOR_VAULT: vault }, call, git, transport() {},
+    observe(query) {
+      if (query.operation === "admission") {
+        if (interrupt && sends.length === 1 && fs.existsSync(path.join(root, slots[0].change_id,
+          "delivered-" + digest(terminals.at(-1).labels.attempt) + ".json"))) return { ...selection, paused: true };
+        return selection;
+      }
+      return { ...query, session: query.terminal.id, observed_at: new Date().toISOString(),
+        status: pending ? "pending-exact-draft" : "delivered" };
+    } };
+  const launch = (...flags) => runCoreBatch(["--wave-launch", file, ...flags], adapters);
+  function snapshot() {
+    return ["", ...fs.readdirSync(home, { recursive: true }).sort()].map(relative => {
+      const stat = fs.lstatSync(path.join(home, relative));
+      return [relative, stat.mtimeMs, stat.size, stat.mode];
+    });
+  }
+  async function preview(mode) {
+    const before = snapshot(), count = calls.length;
+    const result = await runCoreBatch([mode, file, "--dry-run", "--json"], adapters);
+    assert.equal(result.code, "preview");
+    assert.equal(calls.length, count);
+    assert.deepEqual(snapshot(), before);
+  }
+  await preview("--wave-launch");
+  assert.equal(calls.length, 0);
+  assert.equal((await launch("--batch-grant")).ok, false);
+  put(file, JSON.stringify(request).replace("{", '{"schema_version":1,'));
+  assert.equal((await launch("--dry-run")).ok, false);
+  put(file, request);
+  const manual = { ...slots[0], change_id: "prior-" + "0".repeat(26) };
+  manual.destination = path.join(home, manual.change_id);
+  manual.branch = "change/" + manual.change_id;
+  manual.brief = path.join(root, "changes", manual.change_id, "phase1-instructions.md");
+  const prior = selection.slots[manual.change_id] = { ...selection.slots[slots[0].change_id],
+    ...manual, reference: "manual", scope_paths: "prior", overlap: {},
+    instructions_sha256: put(manual.brief, "Manual launch"),
+    brief_sha256: put(path.join(projectDir, "briefs/now", manual.change_id + ".md"),
+      "---\nchange_id: " + manual.change_id + "\nproject: mock\nlane: now\nscope_paths: prior\n---\n") };
+  for (const slot of slots) {
+    const peer = selection.slots[slot.change_id];
+    const pair = { result: "pass", primary_disjoint: true, shared: [] };
+    peer.overlap[manual.change_id] = { ...pair, peer_sha256: prior.brief_sha256 };
+    prior.overlap[slot.change_id] = { ...pair, peer_sha256: peer.brief_sha256 };
+  }
+  Object.assign(selection, { claim_wave_train: false, wave_train: false, wave_id: "manual",
+    request_sha256: put(file, { ...request, wave_id: "manual", slots: [manual] }) });
+  assert.equal((await launch()).ok, true);
+  const manualRecord = JSON.parse(fs.readFileSync(path.join(root, manual.change_id, "launch.json")));
+  assert.equal(manualRecord.route, "manual");
+  assert.equal(manualRecord.grant_id, null);
+  assert.equal(manualRecord.base, base);
+  const priorTrees = trees.size;
+  sends.length = 0;
+  beforeInput.length = 0;
+  grant.issued_at_ms = Date.now();
+  const grantFile = path.join(root, "grant.json");
+  const grant_sha256 = put(grantFile, grant);
+  Object.assign(selection, { claim_wave_train: true, wave_train: true, wave_id, grant_sha256,
+    request_sha256: put(file, request) });
+  const tickFile = path.join(root, "waves", "earlier-wave-1.json");
+  const tick = { schema_version: 1, grant_id: "earlier", wave_id: "earlier-wave-1", wave_ordinal: 1,
+    started_at: issued_at, closeout: { terminal: digest("closed") },
+    members: [{ change_id: "older", worktree: path.join(home, "older"), brief: path.join(home, "old.md"),
+      lane: "now", stage: "planning", repository: "team/mock", base: "main", initial_head: base,
+      max_attempts: 1, max_spend: 1, checks: ["test"], reviewer: "mock" }] };
+  put(tickFile, { ...tick, wave_ordinal: 2 });
+  assert.equal((await launch()).slots[0].reason_code, "history");
+  put(tickFile, { ...tick, started_at: new Date().toISOString() });
+  assert.equal((await launch()).slots[0].reason_code, "history");
+  put(tickFile, tick);
+  for (const conflict of [{ waves_remaining: 2 }, { deadline: new Date(started + 720000).toISOString() },
+    { auto_promote: true }, { issued_at: new Date(started - 1000).toISOString() }]) {
+    selection.grant_sha256 = put(grantFile, { ...grant, ...conflict });
+    assert.equal((await launch()).slots[0].reason_code, "authority");
+  }
+  selection.grant_sha256 = put(grantFile, grant);
+  main = "c".repeat(40);
+  assert.equal((await launch()).slots[0].reason_code, "custody");
+  main = base;
+  const last = selection.slots[slots[1].change_id];
+  delete last.ready_text;
+  assert.equal((await launch()).code, "admission-held");
+  last.ready_text = footer;
+  last.literal_limit = 10;
+  assert.equal((await launch()).code, "admission-held");
+  assert.equal(trees.size, priorTrees);
+  assert.equal(fs.existsSync(path.join(root, "waves", wave_id)), false);
+  last.literal_limit = 500;
+  terminals.push({ address: "t99", state: "live", cwd: path.join(slots[1].destination, "src") });
+  const occupied = await launch();
+  assert.equal(occupied.slots[1].reason_code, "custody");
+  assert.equal(trees.size, priorTrees);
+  assert.equal(sends.length, 0);
+  terminals.pop();
+  startup = 1;
+  interrupt = true;
+  const partial = await launch();
+  assert.equal(startup, 3);
+  assert.deepEqual(partial.slots.map(s => s.outcome), ["completed", "held"]);
+  interrupt = false;
+  const start = path.join(root, "waves", wave_id, "wave-launch.json");
+  const original = fs.readFileSync(start);
+  assert.equal(trees.size, priorTrees + 1);
+  selection.request_sha256 = put(file, { ...request, slots: slots.slice(1) });
+  assert.equal((await launch()).ok, false);
+  assert.equal(trees.size, priorTrees + 1);
+  Object.assign(selection, { recovery: true, reconciled: true, recovery_reference: "new-approval" });
+  const launched = await launch();
+  assert.equal(launched.ok, true, JSON.stringify(launched));
+  assert.deepEqual(fs.readFileSync(start), original);
+  selection.recovery = false;
+  assert.equal(trees.size, priorTrees + 2);
+  assert.equal(sends.length, 2);
+  assert.ok(sends.every(args => args[2].length <= 500 && !args[2].includes("Private payload")));
+  assert.equal(new Set(terminals.map(row => row.labels.attempt)).size, 3);
+  assert.equal((await launch()).ok, false);
+  assert.equal(digest(fs.readFileSync(path.join(root, "grant.json"))), grant_sha256);
+  const grants = slots.map(({ change_id, phase, base, destination, agent }, index) => {
+    const dir = path.join(root, change_id);
+    const checkpoint = path.join(dir, "driver-handover.json"), session = path.join(dir, "launch.json");
+    const decision = path.join(dir, "operator-decision.json");
+    const stage = index ? "finish-ready" : "freeze-ready";
+    const action = index ? "finish" : "approve-and-run";
+    const plan = index ? {} : { planCommit: base, planDigest: digest("plan") };
+    const common = { schema_version: 1, change_id, stage };
+    const checkpoint_sha256 = put(checkpoint, { ...common, ...plan, head: base, state: "ready", pr: null,
+      packets: { completed: 1, total: 1 }, gates: {}, blocker: null, next_action: action,
+      updated_at: new Date().toISOString() });
+    const value = { ...common, ...plan, action, decision_id: "choice-" + index, issued_at: new Date().toISOString(),
+      ...(index ? { candidate: base } : {}) };
+    Object.assign(selection.slots[change_id], value, { checkpoint_sha256, decision_sha256: put(decision, value),
+      session_sha256: digest(fs.readFileSync(session)), delivery_verified: true, route: "decision", approved: true,
+      remaining: true, execution: true, finish: true, grantReference: "limit-" + index });
+    return { change_id, phase, base, destination, agent, decision, checkpoint, session };
+  });
+  selection.request_sha256 = put(file, { ...request, slots: grants });
+  const relay = () => runCoreBatch(["--batch-grant", file, "--json"], adapters);
+  await preview("--batch-grant");
+  last.finish = false;
+  assert.equal((await relay()).slots[1].reason_code, "authority");
+  assert.equal(sends.length, 2);
+  last.finish = true;
+  drift = true;
+  assert.equal((await relay()).slots[0].reason_code, "custody");
+  drift = false;
+  for (screen of ["", "Unknown screen", working, approval,
+    "Permission required\n" + readyScreen, "Trust this folder?\n" + readyScreen]) {
+    assert.equal((await relay()).slots[0].reason_code, "custody");
+    assert.equal(sends.length, 2);
+    assert.equal(fs.existsSync(path.join(root, grants[0].change_id, "supervisor-decision.json")), false);
+  }
+  screen = history + "\n" + readyScreen;
+  main = "c".repeat(40);
+  selection.history_complete = false;
+  put(path.join(root, "unrelated-" + "0".repeat(26), "driver-handover.json"), { legacy: true });
+  fail = true;
+  const uncertain = await relay();
+  assert.deepEqual(uncertain.slots.map(s => s.outcome), ["held", "unattempted"]);
+  assert.equal(uncertain.slots[0].reason_code, "delivery");
+  assert.match(uncertain.slots[0].monitor, /same-turn/);
+  assert.doesNotMatch(JSON.stringify(uncertain), /private transcript|records|payload/);
+  assert.equal(sends.length, 3);
+  assert.equal((await relay()).ok, false);
+  assert.equal(sends.length, 3);
+  fail = false;
+  selection.request_sha256 = put(file, { ...request, slots: grants.slice(1) });
+  dirty = true;
+  assert.equal((await relay()).slots[0].reason_code, "custody");
+  const checkpoint = JSON.parse(fs.readFileSync(grants[1].checkpoint));
+  last.checkpoint_sha256 = put(grants[1].checkpoint, { ...checkpoint, state: "blocked", blocker: "dirty" });
+  pending = true;
+  assert.equal((await relay()).ok, true);
+  assert.equal(pending, false);
+  assert.equal(draftReads, 2);
+  assert.equal(sends.length, 4);
+  assert.match(sends.at(-1)[2], /supervisor-decision\.json/);
+  assert.ok(sends.at(-1)[2].length <= 650);
+  assert.equal((await relay()).ok, false);
+  assert.equal(sends.length, 4);
+  assert.deepEqual(beforeInput, sends.map(([, address]) => ["read", address]));
+}

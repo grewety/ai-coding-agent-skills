@@ -50,6 +50,8 @@ async function releaseSource(directory, source = root) {
   const rotation = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1292)"));
   assert.match(rotation ?? "", /private rotation documents.*1\.49\.0.*1\.67\.0/u);
   const controls = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1318)"));
+  const waves = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1317)"));
+  assert.match(waves ?? "", /--wave-launch.*--batch-grant.*1\.39\.0.*1\.72\.0/u);
   const pitfalls = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1296)"));
   assert.match(pitfalls ?? "", /candidate headroom.*1\.50\.0.*1\.69\.0/u);
   const promotion = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1287)"));
@@ -78,8 +80,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.38\.0 \| 50 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.71\.0 \| 2 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.39\.0 \| 50 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.72\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.52\.0 \| 59 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.34\.2 \| 53 \|/);
   assert.match(first, /\| openspec-development \| 1\.34\.2 \| 4 \|/);

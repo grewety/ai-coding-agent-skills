@@ -8,6 +8,10 @@ The Supervisor logs safe, reversible decisions made within existing grants and
 runs a seven-question retrospective after every wave. See the
 [self-improvement loop](../skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md).
 
+## Core wave dispatch
+
+For approved multi-slot Herdr Core launches use `node <supervisor-package>/scripts/herdr-core-launch.mjs --wave-launch <request.json> --dry-run --json`. Use `--batch-grant` for independently authorized live decisions. Follow [request and host qualification](../skills/delivery-operations/release-train-supervisor/references/herdr.md#core-wave-dispatch) before removing `--dry-run`. Reconcile held slots before recovery and verify one monitor per affected request in the same turn.
+
 ## Quiet Driver launches
 
 Use coordinator-owned `worker-start` on qualified Orca. Never mark Driver
@@ -207,8 +211,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.71.0, wiki sync
-  is 1.52.0, and Supervisor is 1.38.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.72.0, wiki sync
+  is 1.52.0, and Supervisor is 1.39.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).

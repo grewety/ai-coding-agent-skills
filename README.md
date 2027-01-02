@@ -53,7 +53,7 @@ Or upload a [plugin or skill ZIP](https://grewety.github.io/ai-coding-agent-skil
 
 ## Try Your First Change
 
-After the [60-second check](#environment-setup), try the [delivery workflow](docs/openspec-workflow.md) in a sandbox. Pick an unlinked guide like `docs/install.md`.
+After the [60-second check](#environment-setup), try [delivery workflow](docs/openspec-workflow.md) in a sandbox (e.g. an unlinked `docs/install.md`).
 
 1. **Propose.** Ask: “Draft only, using `/openspec-propose link-install-guide`. Add one README link to the installation guide and preserve existing links. No remote writes.” Review files, acceptance test and limits. Use the full change name for `FULL_NAME`.
 2. **Apply.** `/openspec-next inspect FULL_NAME` shows read-only status. After planning, approval and a local grant, `/openspec-delivery FULL_NAME` authorizes bounded local work including setup and commits. The Driver uses `openspec-apply-change`, checks that the link test fails, adds the link and reruns the checks.
@@ -92,12 +92,12 @@ Use `npx @grewety/delivery-wiki fleet-status --root <dir> --json` for a read-onl
 
 Upgrade all wiki readers before using [private role settings](docs/delivery-operations.md#private-role-settings). Inspect them with `node scripts/wiki.mjs local-config show` in the vault.
 
-The `delivery-operations` bundle is 1.71.0, wiki sync is 1.52.0, and Supervisor is 1.38.0. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
+The `delivery-operations` bundle is 1.72.0, wiki sync is 1.52.0, and Supervisor is 1.39.0. Preview [Core waves and decisions](docs/delivery-operations.md#core-wave-dispatch) before dispatch. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
 [Set up the Wave-Train runner](docs-lab/guides/wave-train-runner-setup.md). Review [watchdog enrollment and pipeline previews](docs/delivery-operations.md#watchdog-and-pipeline-previews) before unattended use.
 
-One authorized `wave-train` request covers eligible waves within its limits. Supervisor keeps every recap. Automatic relay of reusable findings requires a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
+One `wave-train` grant covers eligible waves within limits; Supervisor keeps recaps, while automatic relay needs a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
 
-[Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and a qualified Linux host. Ordinary intake never runs contributed code.
+[Contribution evaluation](docs/delivery-operations.md#exceptional-evaluation) requires a separately signed single-use grant and qualified Linux host; intake never runs contributed code.
 
 ## Start a delivery wiki
 
@@ -110,7 +110,7 @@ One authorized `wave-train` request covers eligible waves within its limits. Sup
 <details>
 <summary>Inspect and install via npm, shell or PowerShell</summary>
 
-Use Node 22+ and Git. Published Pages and npm installers preview the vault before requesting write access.
+Use Node 22+ and Git. Pages and npm installers preview before write access.
 
 ```sh
 curl -fsSL https://grewety.github.io/ai-coding-agent-skills/install.sh | sh
@@ -157,7 +157,7 @@ test -n "$wiki_tmp" && sh "$wiki_tmp/install.sh"
 if ($installer) { & $installer }
 ```
 
-See [shared vault delivery](docs/delivery-operations.md#shared-vault-delivery) for native inbox writes and signed wave closeout.
+See [shared vault delivery](docs/delivery-operations.md#shared-vault-delivery) for inbox writes and signed closeout.
 
 Register with `project-add`. Check the vault with `doctor` and local state with `reconcile`. See the [bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md) for flags, pinned releases, package verification and upgrades.
 
@@ -185,7 +185,7 @@ Register with `project-add`. Check the vault with `doctor` and local state with 
 
 [First project walkthrough](docs-lab/start/quickstart.md) and [onboarding responsibilities](docs/getting-started.md).
 After registration, use the [private note setup prompt](docs-lab/multi-repo/delivery-wiki-and-skills.md#private-note-setup-prompt) to review the binding and Configuration Overview Report.
-It includes optional Orca and Herdr workspace observations and product worktree hints.
+Includes optional Orca/Herdr workspace observations and worktree hints.
 
 - [Delivery wiki](docs/delivery-operations.md), [fork stores](docs/delivery-operations.md#zero-footprint-forks) and [Supervisor CLI playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md)
 - [Delivery policy](skills/software-development/openspec-delivery/references/delivery-policy.md) and [Git child environment](skills/software-development/openspec-delivery/references/workspace.md#git-environment)

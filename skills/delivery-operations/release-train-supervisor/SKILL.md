@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.38.0
+version: 1.39.0
 ---
 
 # Supervise a release train
@@ -154,6 +154,8 @@ applicable phase grant before launch. The decision card, the digit and the
 wiki later observation track carry no dispatch or promotion authority.
 
 ## 3. Dispatch or relay once
+
+Use [Core wave dispatch](references/herdr.md#core-wave-dispatch) by default for approved multi-slot launches. Preview `--wave-launch` or `--batch-grant` with `--dry-run --json`. Recheck every slot before effects and arm one verified monitor per affected request in the same turn.
 
 Assign [sandbox and host gates](references/dispatch.md#verification-before-integration)
 before implementation dispatch. Verify the exact candidate and compare CI

@@ -156,14 +156,17 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
   const prompt = "Keep $USD and 'quotes' literal. Print FIXTURE- followed by RECEIVED.";
   const marker = "FIXTURE-RECEIVED";
   assert.ok(!prompt.includes(marker));
-  for (const result of ["success", "timeout", "uncertain", "rejected", "unknown-absence", "replaced", "persist-replaced"]) {
+  for (const result of ["success", "direct", "timeout", "uncertain", "rejected", "unknown-absence", "replaced", "persist-replaced"]) {
     const replaced = result.endsWith("replaced");
+    const direct = result === "direct";
+    const success = direct || result === "success";
     let ticking = 0;
     let observed = null;
     let delivered;
     const mutations = [];
     const absence = () => Object.assign(new Error("not found"), { status: 3, stderr: '{"kind":"not_found"}' });
     const request = {
+      ...(direct ? { direct, space: "team" } : {}),
       profile: "regular", route: "integrated", agent: "codex", name: "fixture", attempt: "fixture-attempt",
       coreId: "a".repeat(32), workspace: { path: "C:\\Fixture", id: "1:2" }, readyMarker: "READY",
       prompt, launch: ["node.exe", "fixture.mjs"], timeoutSeconds: 10,
@@ -183,11 +186,13 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
           if (result === "rejected") throw Object.assign(new Error("launch rejected"), { status: 1 });
           if (result === "unknown-absence") throw new Error("launch disconnected");
           observed = { name: request.name, address: "t3", cwd: request.workspace.path, state: "live",
-            created_ms: 10, pid: 24, labels: { attempt: request.attempt } };
+            created_ms: 10, pid: 24, foreground: { name: "codex" },
+            labels: { attempt: request.attempt, "herdr.space": request.space } };
           if (result === "uncertain") throw new Error("launch disconnected");
           return "{}";
         case "read":
-          return JSON.stringify({ text: delivered && result === "success" ? "READY\n" + marker : "READY" });
+          if (direct && !delivered) return JSON.stringify({ text: "READY\nPlease approve and confirm." });
+          return JSON.stringify({ text: delivered && success ? "READY\n" + marker : "READY" });
         case "send":
           mutations.push(verb);
           assert.equal(address, "t3");
@@ -235,7 +240,7 @@ test("Windows Core runs reconcile uncertain launch and clean up only the pinned 
     } else {
       assert.deepEqual(mutations, result === "uncertain" ? ["run", "kill", "rm"] : ["run", "send", "kill", "rm"]);
       assert.equal(evidence.terminalRemoved, true);
-      assert.equal(Boolean(evidence.completed), result === "success");
+      assert.equal(Boolean(evidence.completed), success);
       if (result === "timeout") assert.match(evidence.failure, /deadline/);
       if (result === "uncertain") assert.match(evidence.failure, /launch disconnected/);
       assert.ok(checkpoints.at(-2).transcript.includes("READY"));
@@ -312,4 +317,24 @@ test("Herdr retries reach later pending cards while reporting the first failure"
   calls.length = 0;
   assert.deepEqual(reconcileAttention(context, route), { localAlertError: "card-expired" });
   assert.deepEqual(calls, [offline.cardId, valid.cardId]);
+});
+
+test("Batch live checks reject shell foreground and changed directory identity across native hosts", async () => {
+  const { terminalBinding, liveRegularAgent } = await import(
+    "../skills/delivery-operations/release-train-supervisor/scripts/herdr-core-launch.mjs");
+  for (const cwd of ["/fixture/linux/driver", "/Volumes/fixture/driver", "C:\\Fixture"]) {
+    const request = { name: "fixture", workspace: { path: cwd, id: "1:2" }, attempt: "fresh", coreId: "core" };
+    const row = { address: "t2", name: request.name, created_ms: 123, pid: 40, cwd,
+      state: "live", labels: { attempt: request.attempt }, foreground: { name: "codex" } };
+    assert.equal(terminalBinding(row, request, () => request.workspace).directoryId, "1:2");
+    assert.equal(liveRegularAgent(row, "codex"), true);
+    assert.equal(liveRegularAgent({ ...row, first_message: { sent: false } }, "codex"), false);
+    for (const name of ["bash", "pwsh.exe", "cmd.exe"]) {
+      assert.equal(liveRegularAgent({ ...row, foreground: { name }, argv: ["codex"] }, "codex"), false);
+    }
+    assert.throws(() => terminalBinding(row, request, () => ({ id: "1:3" })));
+    for (const patch of [{ pid: 0 }, { created_ms: -1 }, { address: "bad" }, { labels: {} }]) {
+      assert.throws(() => terminalBinding({ ...row, ...patch }, request, () => request.workspace));
+    }
+  }
 });
