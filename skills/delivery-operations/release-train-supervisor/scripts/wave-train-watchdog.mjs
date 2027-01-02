@@ -11,7 +11,7 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { reconcileAttention, assertTickAllowed, assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
+import { prepareTickPush, finishTickPush, reconcileAttention, assertTickAllowed, assertDecisionAllowsWave, waveProjectKey } from "./decision-gate-bridge.mjs";
 import { requireValid as need } from "./pipeline-schema.mjs";
 import { privateRecordsRoot, readBytes, parseRecordJson, readPrivateJson,
   verifyPrivateDirectory, publishBytes, sameNode } from "./record-io.mjs";
@@ -461,6 +461,16 @@ export async function guardSupervisor(row, wave, route, verify, observeLive, clo
   });
 }
 
+async function pushAfterPatrol(file, row, runtime) {
+  try {
+    const grant = loadTickGrant(row.root);
+    need(readRegistry(file).some(live => JSON.stringify(live) === JSON.stringify(row)) &&
+      grant.project === row.project && grantDigest(grant) === row.grant_sha256, "Patrol custody changed");
+    const context = await prepareTickPush(row.root, grant, row.host_sha256, row.vault);
+    return await finishTickPush(context, runtime);
+  } catch { return { pushAlertError: "unverified-push-custody" }; }
+}
+
 export async function patrol(file, runtime = {}) {
   const rows = readRegistry(file);
   const results = [];
@@ -477,7 +487,6 @@ export async function patrol(file, runtime = {}) {
       const ctx = await bind(row, false, true);
       if (ctx.host.stallGuard !== undefined) {
         status = await interactivePatrol(file, row, ctx, attention);
-        results.push({ project: row.project, status, ...attention });
         continue;
       }
       const events = await observations(ctx.host, runtime.transport, ctx);
@@ -499,14 +508,17 @@ export async function patrol(file, runtime = {}) {
     } catch {
       try { await invalidateSample(row.root); }
       catch { /* Unsafe or busy history remains held. */ }
+    } finally {
+      Object.assign(attention, await pushAfterPatrol(file, row, runtime));
+      results.push({ project: row.project, status, ...attention });
     }
-    results.push({ project: row.project, status, ...attention });
   }
   return summary(results);
 }
 
 function summary(rows) {
-  return rows.map(({ project, status, localAlertError }) => ({
+  return rows.map(({ project, status, localAlertError, pushAlertError }) => ({
+    ...(pushAlertError && { pushAlertError }),
     ...(localAlertError && { localAlertError }),
     project: /(?:^sk-|token|password|secret|credential|[a-f0-9]{32})/i.test(project) ?
       "project-" + hash(project).slice(0, 12) : project, status,

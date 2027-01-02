@@ -990,8 +990,8 @@ quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 
 Current source versions are delivery 1.34.3 and `openspec-next` 0.11.6 in
 `openspec-development` 1.34.3, and core skill 0.44.5 in
-`autonomous-orchestration` 1.34.5. The `delivery-operations` bundle is 1.72.0,
-Supervisor is 1.39.0, and wiki sync is 1.52.0. Herdr Core Drivers and rotated
+`autonomous-orchestration` 1.34.5. The `delivery-operations` bundle is 1.73.0,
+Supervisor is 1.40.0, and wiki sync is 1.52.0. Herdr Core Drivers and rotated
 Supervisors use a directly rendered interactive agent and verified space
 routing on supported hosts. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)

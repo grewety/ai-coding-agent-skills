@@ -755,7 +755,7 @@ function canonicalEntry(file) {
   catch { return absolute; }
 }
 
-if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileURLToPath(import.meta.url))) {
+async function trainMain() {
   try {
     const args = process.argv.slice(2);
     if (args[0] === "watchdog") {
@@ -773,4 +773,8 @@ if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileUR
     console.error(error.message);
     process.exitCode = 1;
   }
+}
+
+if (process.argv[1] && canonicalEntry(process.argv[1]) === canonicalEntry(fileURLToPath(import.meta.url))) {
+  trainMain();
 }

@@ -759,15 +759,19 @@ check above and the latest resolution for its change, so a newer `proceed` for
 a different change cannot clear its halt. Confirm the separate phase grant,
 custody, and live checks before continuing or publishing.
 
-Terminal dispatch is the default. Opt into another transport with the card's
-transport and the operator's gitignored `_meta/local.md` or explicit private
-runtime options. Terminal fallback requires `--fallback terminal`; notification
-failure still returns a failed result. For webhook notifications pass
-`DECISION_GATE_WEBHOOK` privately or supply the endpoint to the library.
-For Orca and Hermes use a qualified host-local adapter with
-`dispatchDecisionCard` or inject it into `decisionGateCli`. Adapters receive the
-display card and return true only for confirmed delivery. They never resolve
-a card. Use summaries and labels safe for the selected channel.
+Terminal dispatch is the default. Qualified Orca adapters receive the local display and confirm delivery with true. Request `--fallback terminal` for local rendering on failure. The failed result still stands.
+
+### External push
+
+For scope-drift (including goal drift), cap-exhaustion, security-disposition and governance-stop, opt in through exactly one private grant-pinned host.json or qualified runner-host.mjs. Set `externalPush` to an object containing transport (`webhook` or `hermes`) and channel with kind, channelBinding and responderBinding. Use kind webhook for a generic endpoint or telegram, discord, slack or cli for Hermes. Bind the canonical URL with SHA-256 and pin the authenticated responder separately. Keep URLs and tokens out of the host and ledger.
+
+Set `DECISION_GATE_WEBHOOK` or `DECISION_GATE_HERMES_WEBHOOK` privately on the sending process. Use HTTPS or loopback HTTP. Redirects fail. Qualify 2xx receipts within 10 seconds and 16 KiB. Only generic webhooks accept empty bodies. Otherwise require a JSON object without explicit failure or skip. Hermes also requires ok true or a message_id.
+
+Use `create --dispatch` with `--host-sha256 <digest>` and `--claim-dir <dir>` if different from the records root. Verify the grant-selected decision directory and project. A custody mismatch rejects creation. Plain create stays local to the ledger. Missing opt-in, an ineligible gate or a failed two-second host probe leaves a plain card. Check the push result separately. Use the same pins on explicit external dispatch.
+
+Direct ticks reconcile after lease release and watchdog patrol checks each row after child exit, even on pause. Missing endpoint configuration leaves enrolled cards available for a later pass. A hold created during probe failure stays unenrolled after recovery. Check pushAlertError and terminal or Herdr attention. Inspect the exact ID locally on legacy-channel-unbound. Never resend claimed, failed or sent notices. Claims older than 60 seconds become abandoned-claim-unknown.
+
+Destinations receive only card ID, short project and change digests, gate, status, timestamps, channel kind and coded choices with recommendation and outcome. Read private details before replying. No receipt authorizes action.
 
 For Orca, webhook, and Hermes, configure channel.kind and both opaque
 channelBinding and responderBinding values (64 lowercase hex characters) from

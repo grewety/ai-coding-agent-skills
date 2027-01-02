@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { assertDecisionAllowsWave } from "./decision-gate-bridge.mjs";
-import { execute } from "./agent-adapters.mjs";
+import { execute, hostBytes, parseExternalPushConfig } from "./agent-adapters.mjs";
 import { stepEffort } from "./effort-profiles.mjs";
 import { checkPipeline, executionPipeline, startPipeline, explain, locations } from "./pipeline-resolve.mjs";
 import { requireValid as need } from "./pipeline-schema.mjs";
@@ -179,7 +179,8 @@ export async function reapHost(root, approved, state, selected, grant) {
   need(grantDigest(live) === row.grant_sha256, "Grant changed before teardown");
   const host = await pinnedAdapter(root, approved, live, hostBytes(root, approved, live));
   need(host.grant === row.grant_sha256 && host.vault === row.vault, "Reaper binding changed");
-  return { hc: host.hc, verifyContainment: host.verifyContainment.bind(host), treeEmpty: host.treeEmpty.bind(host) };
+  return { hc: host.hc, externalPush: host.externalPush,
+    verifyContainment: host.verifyContainment?.bind(host), treeEmpty: host.treeEmpty?.bind(host) };
 }
 
 export async function verifiedHost(root, approved, global_config_root, enrolledRoot) {
@@ -202,6 +203,7 @@ async function pinnedAdapter(root, approved, grant, { bytes, json }) {
   need(host.project === grant.project && typeof host.policy_required === "boolean" &&
     Array.isArray(host.pipelines) && host.pipelines.every(pin => /^[a-f0-9]{64}$/.test(pin)) &&
     (host.grant === undefined || host.grant === grantDigest(grant)), "Invalid custom host binding");
+  parseExternalPushConfig(host.externalPush);
   const bound = Object.create(Object.getPrototypeOf(host), Object.getOwnPropertyDescriptors(host));
   if (host.grant === undefined) Object.defineProperty(bound, "grant", { value: grantDigest(grant), enumerable: true });
   return bound;
@@ -214,15 +216,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === script) {
   });
 }
 
-export function hostBytes(root, approved, grant) {
-  const json = Boolean(exists(path.join(root, "host.json")));
-  const custom = Boolean(exists(path.join(root, "runner-host.mjs")));
-  need(json !== custom && grant.host_sha256, "Select one pinned host");
-  need(privateRecordsRoot(root) === root && grant.host_sha256 === approved, "Changed host pin");
-  const bytes = readBytes(path.join(root, json ? "host.json" : "runner-host.mjs"), 262144, { ownerOnly: true });
-  need(hash(bytes) === approved, "Host digest mismatch");
-  return { bytes, json };
-}
+export { hostBytes };
 
 // Commands are fixed by the approved file. No request field is interpreted as
 // argv, an environment variable or an executable. Control requests use stdin.
@@ -255,7 +249,7 @@ function standardHost(root, spec, grant) {
     Array.isArray(environment) && environment.every(key =>
       ["LANG", "LC_ALL", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE"].includes(key)) &&
     Object.keys(spec).every(k => ["schema_version", "project", "vault", "adapter", "policy_required", "commands",
-      "executables", "executable_sha256", "worktrees", "environment", "pipelines", "hc"].includes(k)), "Invalid JSON host");
+      "executables", "executable_sha256", "worktrees", "environment", "pipelines", "hc", "externalPush"].includes(k)), "Invalid JSON host");
   const env = Object.fromEntries(environment.filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
   const command = name => {
     const argv = commands[name];
@@ -272,7 +266,7 @@ function standardHost(root, spec, grant) {
       input: JSON.stringify(request) + "\n" });
     return parseRecordJson(Buffer.from(output));
   };
-  const host = { jsonHost: true, verifyCommand: name => {
+  const host = { jsonHost: true, externalPush: parseExternalPushConfig(spec.externalPush), verifyCommand: name => {
     command(name);
     if (spec.hc) need(tool(spec.hc), "Changed Core executable");
   }, project, vault, adapter, policy_required, grant: grantDigest(grant),

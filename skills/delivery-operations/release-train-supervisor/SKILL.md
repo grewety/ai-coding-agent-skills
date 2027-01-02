@@ -2,7 +2,7 @@
 name: release-train-supervisor
 description: Supervise OpenSpec Drivers and bounded Wave-Trains.
 argument-hint: "[next [<project>] | revisit [<project>] | wave-train [<project>] [max-waves=<n>] [max-wall-hours=<h>] [auto-promote=true|false]]"
-version: 1.39.0
+version: 1.40.0
 ---
 
 # Supervise a release train
@@ -50,7 +50,9 @@ quiet Herdr launches and `-c tui.notifications=false` on raw Codex Drivers.
 Never mark Driver workspaces `--unread`. Only the Supervisor may alert the
 operator for a numbered governance Decision Card requiring input. On its
 verified Orca workspace use `orca worktree set --worktree current --unread`
-and clear with `--read` on resolution.
+and clear with `--read` on resolution. For [external push](references/wave-train.md#external-push),
+verify the pinned host and use `create --dispatch`. Check pushAlertError
+separately. Verify replies even after confirmed delivery.
 
 ## Choose the entrypoint
 

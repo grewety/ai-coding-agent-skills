@@ -1,6 +1,6 @@
 import { createSlotHold, inspectDecisionCard, requireRemoteBindings } from "./decision-gate-bridge.mjs";
-import { machine } from "./runner-wrapper.mjs";
-import { processIdentity } from "./agent-adapters.mjs";
+import { machine, mono } from "./runner-wrapper.mjs";
+import { processIdentity, boundedTurn } from "./agent-adapters.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -77,7 +77,47 @@ function persistHold(root, slot) {
   requireEvidence(writeCheckpoint(root, slot) !== "hold");
 }
 
-export function requestHold(root, project, slot, reason) {
+export const observerCount = 4;
+export const observationMs = process.platform === "win32" ? 45000 : 15000;
+export const observationBudget = process.platform === "win32" ? 180000 : 60000;
+
+export async function observeSlots(slots, observe, timeout = observationMs, budget = observationBudget) {
+  const native = [], custom = [];
+  for (const slot of slots) {
+    if (!slot.tick || slot.tick.consumed || ["subreaper", "job"].includes(slot.tick.containment)) native.push(slot);
+    else custom.push(slot);
+  }
+  const waveStart = mono();
+  const first = await observePass(native, observe, timeout, budget);
+  const second = await observePass(custom, observe, timeout, Math.max(0, budget - (mono() - waveStart)));
+  return first && second;
+}
+
+async function observePass(slots, observe, timeout, activeBudget) {
+  const started = mono();
+  const due = slot => slot.tick?.consumed ? Infinity : Date.parse(slot.deadline_at) || Infinity;
+  const queue = [...slots].sort((a, b) => due(a) - due(b) ||
+    Date.parse(a.last_tick_at) - Date.parse(b.last_tick_at));
+  let failed = false;
+  async function worker() {
+    while (queue.length) {
+      const slotStarted = mono();
+      const remaining = activeBudget - (slotStarted - started);
+      if (remaining <= 0) { failed = true; break; }
+      const slot = queue.shift();
+      const signal = AbortSignal.timeout(Math.min(timeout, remaining));
+      try {
+        await boundedTurn(signal, () => observe(slot, signal));
+        if (mono() - slotStarted > Math.min(timeout, remaining) || mono() - started > activeBudget ||
+          signal.aborted || slot.tick?.hold === "clock-rollback") failed = true;
+      } catch { failed = true; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(queue.length, observerCount) }, worker));
+  return !failed;
+}
+
+export function requestHold(root, project, slot, reason, externalPush) {
   const { tick } = slot;
   if (tick.hold === null) {
     tick.hold_count = (tick.hold_count ?? 0) + 1;
@@ -88,16 +128,16 @@ export function requestHold(root, project, slot, reason) {
   if (!project || tick.card || !tick.hold_id) return;
   let card;
   try {
-    card = createSlotHold({ recordsRoot: root, project }, slot.change_id, tick.hold_id);
+    card = createSlotHold({ recordsRoot: root, project, externalPush }, slot.change_id, tick.hold_id);
   } catch { return; } // Durable hold survives an unavailable or conflicting ledger.
   tick.card = card.cardId;
   persistHold(root, slot);
 }
 
-export function reconcileCard(root, project, slot) {
+export function reconcileCard(root, project, slot, externalPush) {
   const { tick } = slot;
   if (!project || !tick.hold) return;
-  if (!tick.card) return requestHold(root, project, slot, tick.hold);
+  if (!tick.card) return requestHold(root, project, slot, tick.hold, externalPush);
   let card;
   try {
     card = inspectDecisionCard({ recordsRoot: root, project }, tick.card);
