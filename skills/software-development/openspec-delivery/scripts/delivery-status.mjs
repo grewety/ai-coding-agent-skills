@@ -1,4 +1,5 @@
 // Deterministic read-only status from verified producer observations.
+import { isUtf8 } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { validatedReviewHost } from "./agent-role-config.mjs";
@@ -189,7 +190,7 @@ export function pythonProbe(source, env, { spawn = spawnSync } = {}) {
   const result = spawn('python3', ['-B', '-c', command, source], { env: childEnv, encoding: 'utf8', timeout: 1200, maxBuffer: 65536 });
   return result.status === 0 && result.stdout.trim() === 'skills-guard-v16';
 }
-export function deliveryFeasibility(input, { env = process.env, probe = pythonProbe } = {}) {
+export function deliveryFeasibility(input, { env = process.env, probe = pythonProbe, readScript = readBounded } = {}) {
   const checks = []; const add = (id, fn) => { try { const value = fn(); checks.push({ id, ok: true, ...value }); } catch (error) { checks.push({ id, ok: false, error: error.message }); } };
   const root = input.repo; const options = input.feasibility;
   add('packages', () => {
@@ -213,11 +214,16 @@ export function deliveryFeasibility(input, { env = process.env, probe = pythonPr
       try { stat = lstatSync(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
       need(stat.isFile(), `Non-regular script: ${name}`); count++;
       const cap = coreScriptMaxBytes;
-      if (stat.size > cap) oversized.push({ path: name, bytes: stat.size, cap });
-      else if (stat.size >= coreScriptWarnBytes) warnings.push({ path: name, bytes: stat.size, threshold: coreScriptWarnBytes,
+      if (stat.size > cap) {
+        oversized.push({ path: name, bytes: stat.size, cap });
+        continue;
+      }
+      if (stat.size >= coreScriptWarnBytes) warnings.push({ path: name, bytes: stat.size, threshold: coreScriptWarnBytes,
         kind: 'script-bytes', recommendation: 'Consider splitting the script by domain.' });
       if (/\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(name)) {
-        const source = readFileSync(file, 'utf8');
+        const bytes = readScript(file, cap);
+        if (bytes.includes(0) || !isUtf8(bytes)) continue;
+        const source = bytes.toString('utf8');
         const lines = source ? source.split(/\r\n?|\n/).length - Number(/[\r\n]$/.test(source)) : 0;
         if (lines > scriptLineWarn) warnings.push({ path: name, lines, threshold: scriptLineWarn, kind: 'script-lines',
           recommendation: 'Consider splitting the script by domain.' });

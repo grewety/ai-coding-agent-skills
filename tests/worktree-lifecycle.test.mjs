@@ -1232,6 +1232,55 @@ test("archive refuses oversized promoted specs before rewriting them", async t =
   const file = spec(repo, "oversized", original);
   await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /100000 bytes/);
   assert.equal(fs.readFileSync(file, "utf8"), original);
+  const oversized = Buffer.alloc(100_001, 0xff);
+  fs.writeFileSync(file, oversized);
+  await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /100000 bytes/);
+  assert.deepEqual(fs.readFileSync(file), oversized);
+});
+
+test("archive bounds short reads even when the promoted file grows after opening", async t => {
+  const { repo } = fixture(t);
+  const { readPromotedSpec } = await import("../scripts/archive-change.mjs");
+  const file = spec(repo, "growing", "# Small");
+  let total = 0;
+  let closed = false;
+  const io = {
+    openSync(name, flags) {
+      assert.equal(flags, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+      return fs.openSync(name, flags);
+    },
+    fstatSync: fs.fstatSync,
+    readSync(fd, bytes, offset, length, position) {
+      if (!total) fs.appendFileSync(file, Buffer.alloc(200_000));
+      const count = fs.readSync(fd, bytes, offset, Math.min(8192, length), position);
+      total += count;
+      return count;
+    },
+    closeSync(fd) {
+      fs.closeSync(fd);
+      closed = true;
+    },
+  };
+  assert.throws(() => readPromotedSpec(file, "growing", io), /100000 bytes/);
+  assert.equal(total, 100_001);
+  assert.equal(closed, true);
+});
+
+test("archive refuses linked promoted specs without changing the target", async t => {
+  const { repo } = fixture(t);
+  const { archiveChanges, readPromotedSpec } = await import("../scripts/archive-change.mjs");
+  const file = spec(repo, "linked", "# Untouched");
+  const target = path.join(repo, "openspec", "target.md");
+  fs.renameSync(file, target);
+  try {
+    fs.symlinkSync(target, file, "file");
+  } catch (error) {
+    if (process.platform === "win32" && error.code === "EPERM") return t.skip("Symlink creation unavailable");
+    throw error;
+  }
+  assert.throws(() => readPromotedSpec(file, "linked"), /linked path/);
+  await assert.rejects(archiveChanges({ repo, changeIds: ["fixture"], skipOpenSpecCli: true }), /linked path/);
+  assert.equal(fs.readFileSync(target, "utf8"), "# Untouched");
 });
 
 test("archive measures raw UTF-8 boundaries and rejects metadata growth before writing", async t => {

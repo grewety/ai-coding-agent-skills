@@ -394,18 +394,31 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
     const crossings = (kind, observation = result) => observation.signals.filter(row => row.kind === kind)
       .map(row => [row.roi_metric.baseline, row.headroom.severity])
       .sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
-    assert.deepEqual(crossings("script-bytes"), [[100, "warning"], [110, "warning"], [111, "warning"], [124, "warning"],
-      [125, "warning"], [130, "warning"], [131, "warning"]]);
+    assert.deepEqual(crossings("script-bytes"), [[100, "warning"], [110, "warning"], [110, "warning"],
+      [111, "warning"], [124, "warning"], [125, "warning"], [130, "warning"], [131, "warning"], [131, "warning"]]);
     assert.deepEqual(crossings("skill-files"), [[5, "warning"], [6, "warning"], [6, "warning"], [7, "warning"],
       [8, "warning"], [8, "warning"]]);
     assert.deepEqual(crossings("skill-md-bytes"), [[20400, "warning"], [24000, "warning"], [24001, "over-limit"]]);
     assert.deepEqual(crossings("skill-md-lines"), [[500, "warning"], [500, "warning"], [501, "over-limit"]]);
     assert.deepEqual(crossings("reviewer-chars"), []);
     assert.deepEqual(crossings("spec-bytes"), [[39999, "warning"], [40000, "warning"], [44000, "warning"], [45000, "warning"]]);
-    await writeReviewer(12, 13);
+    await writeReviewer(6500, 6501);
+    await mkdir(path.join(root, "scripts/nested"));
+    await write(root, "scripts/nested/example.mjs", " ".repeat(137));
+    gitIn(root, "add", "scripts/nested/example.mjs");
     gitIn(root, "add", "skills");
     commitFixture(root);
-    assert.deepEqual(crossings("reviewer-chars", run()), []);
+    const largeReviewer = run();
+    assert.equal(largeReviewer.headroom[0].source, "repository");
+    assert.deepEqual(crossings("reviewer-chars", largeReviewer), []);
+    assert.deepEqual(crossings("script-bytes", largeReviewer), [...crossings("script-bytes"), [137, "warning"]]);
+    await write(packages, reviewer + "/references/terminal-adapters.md", '<a id="herdr"></a>');
+    gitIn(root, "add", "skills");
+    commitFixture(root);
+    assert.equal(run().reason, "signal-evidence-unavailable");
+    await writeReviewer(6500, 6501);
+    gitIn(root, "add", "skills");
+    commitFixture(root);
 
     await mkdir(path.join(root, "scripts"), { recursive: true });
     await write(root, "scripts/over-limit.mjs", " ".repeat(120_001));
@@ -535,9 +548,17 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
       const partial = run();
       assert.equal(partial.headroom.status, "measured");
       assert.equal(partial.headroom.coverage.complete, false);
+      assert.equal(partial.headroom.measurements.length, selected.length);
+      assert.equal(partial.candidates.length, 0);
       assert.deepEqual(partial.headroom.coverage.observed, selected.length ? ["skill-files"] : []);
     }
     await pin("capture.json", { ...capture, candidate: "b".repeat(40) });
+    assert.equal(run().headroom.status, "unavailable");
+    assert.deepEqual(run().candidates, []);
+    const wrongIdentity = await pin("capture.json", { ...capture, report: clearReport,
+      measurements: clearMeasurements, candidate: "b".repeat(40) });
+    const repinned = await pin("headroom.json", { ...identity, policy, candidate_check: wrongIdentity });
+    await pin(waveRecord, { ...record, candidate_headroom: { ...repinned, change_id, candidate } });
     assert.equal(run().headroom.status, "unavailable");
     assert.deepEqual(run().candidates, []);
   });
@@ -551,11 +572,12 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
       files.set(source, bytes);
       return { source, sha256: sha256Hex(bytes) };
     };
-    const policy = pin("policy.json", { ...candidateLimits, expandedPackages: ["fixture"],
+    const legacy = { ...candidateLimits, expandedPackages: ["fixture"],
       defaultPackageFileMax: 150, scriptWarnBytes: 100, scriptMaxBytes: 110,
       defaultScriptWarnBytes: 125, defaultScriptMaxBytes: 130,
-      reviewerSkillWarnChars: 5000, reviewerSkillMaxChars: 6499 });
-    const replay = (check, row, warnings, failures) => {
+      reviewerSkillWarnChars: 5000, reviewerSkillMaxChars: 6499 };
+    const replay = (check, row, warnings, failures, limits = legacy, twoKinds = false) => {
+      const policy = pin("policy.json", limits);
       const companions = [
         { kind: "skill-files", key: "skills/category/fixture", value: 1, unit: "files" },
         { kind: "script-bytes", key: "scripts/clear.mjs", value: 1, unit: "bytes" },
@@ -563,7 +585,8 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
         { kind: "skill-md-bytes", key: "skills/category/fixture/SKILL.md", value: 1, unit: "bytes" },
         { kind: "skill-md-lines", key: "skills/category/fixture/SKILL.md", value: 1, unit: "lines" },
       ];
-      const measurements = [row, ...companions.filter(item => item.kind !== row.kind)];
+      const measurements = [row, ...companions.filter(item => item.kind !== row.kind &&
+        (!twoKinds || ["script-bytes", "spec-bytes"].includes(item.kind)))];
       const packageDetails = measurements.filter(item => ["skill-files", "skill-md-bytes", "skill-md-lines", "reviewer-chars"].includes(item.kind))
         .map(item => item.kind === "skill-files" ? { skill: path.posix.basename(item.key), files: item.value } :
           item.kind === "skill-md-bytes" ? { skill: path.posix.basename(path.posix.dirname(item.key)), skillBytes: item.value } :
@@ -579,6 +602,41 @@ fixtureTest("heartbeat harvests all evidence classes, measures ROI and bounds La
       const candidate_headroom = { ...pin("headroom.json", { ...identity, policy, candidate_check }), change_id, candidate };
       return auditCandidateHeadroom({ ...identity, candidate_headroom }, source => files.get(source));
     };
+    const ordinary = { kind: "script-bytes", key: "skills/category/other/scripts/run.mjs", value: 115, unit: "bytes" };
+    const historical = replay("packages", ordinary, [], [], legacy, true);
+    assert.equal(historical.coverage.complete, true);
+    assert.deepEqual(historical.coverage.observed, ["script-bytes", "spec-bytes"]);
+    assert.equal(historical.measurements[0].severity, "clear");
+    assert.equal(historical.measurements[0].maximum, 130);
+    const partialCurrent = replay("packages", ordinary, [], [], candidateLimits, true);
+    assert.equal(partialCurrent.status, "measured");
+    assert.equal(partialCurrent.coverage.complete, false);
+    assert.deepEqual(partialCurrent.coverage.observed, historical.coverage.observed);
+    const root = { ...ordinary, key: "scripts/root.mjs", value: 131 };
+    const advisory = replay("byte_caps", root, [{ check: "byte_caps",
+      message: "scripts/root.mjs: 131 bytes (headroom warning at 125)" }], []);
+    assert.equal(advisory.measurements[0].severity, "warning");
+    assert.equal(advisory.measurements[0].maximum, null);
+    for (const reviewerSkillMaxChars of [undefined, 1.5, 4999, "6499"]) {
+      assert.equal(replay("packages", ordinary, [], [], { ...legacy, reviewerSkillMaxChars }).status, "unavailable");
+    }
+    assert.equal(replay("packages", { ...ordinary, unit: "lines" }, [], []).status, "unavailable");
+    for (const key of ["scripts/nested/example.mjs", "scripts/example.py", "skills/category/other/scripts/tool"]) {
+      assert.equal(replay("byte_caps", { ...ordinary, key, value: 1 }, [], []).status, "unavailable");
+    }
+    for (const [check, key, message] of [
+      ["byte_caps", "scripts/nested/example.mjs", "50000 bytes (headroom warning at 50000); consider splitting by domain"],
+      ["packages", "skills/category/fixture/scripts/runner", "50000/120000 bytes (headroom warning at 50000; consider splitting by domain)"],
+    ]) {
+      const current = replay(check, { ...ordinary, key, value: 50000 }, [{ check, message: key + ": " + message }], [], candidateLimits);
+      assert.equal(current.coverage.complete, true);
+      assert.equal(current.measurements.find(item => item.key === key).severity, "warning");
+    }
+    const spec = { kind: "spec-bytes", key: "openspec/specs/fixture/spec.md", value: 45000, unit: "bytes" };
+    const specWarning = { check: "byte_caps",
+      message: spec.key + ": 45000 bytes (headroom warning at 45000); consider splitting the capability by domain" };
+    const currentSpec = replay("byte_caps", spec, [specWarning], [], candidateLimits);
+    assert.equal(currentSpec.measurements.find(item => item.key === spec.key).severity, "warning");
     const examples = [
       ["byte_caps", "script-bytes", "scripts/example.mjs", "bytes", 125, "125 bytes (headroom warning at 125)"],
       ["packages", "script-bytes", "skills/category/fixture/scripts/example.mjs", "bytes", 111, "111/110 bytes", true],

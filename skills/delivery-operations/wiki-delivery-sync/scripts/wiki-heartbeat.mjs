@@ -127,7 +127,8 @@ const limitsPath = "scripts/limits.json";
 const reviewerPackage = "autonomous-implementation-review";
 const packagePath = /^(skills\/(?:[^/]+\/)*?[^/]+)\/(SKILL\.md|(?:scripts|references|assets|templates|examples)\/.+)$/;
 const specPath = /^openspec\/specs\/.+\/spec\.md$/;
-const rootScriptPath = /^scripts\/[^/]+\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
+const legacyRootScriptPath = /^scripts\/[^/]+\.mjs$/;
+const rootScriptPath = /^scripts\/(?:.+\/)?[^/]+\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
 const legacyLimitKeys = ["expandedPackages", "defaultPackageFileMax", "defaultScriptWarnBytes", "defaultScriptMaxBytes",
   "reviewerSkillMaxChars", "reviewerSkillWarnChars", "reviewerDistributionMaxChars"];
 const liveLimitKeys = new Set(["ciBlacksmithJobMaxSeconds", "ciBlacksmithWallWarnMs", "ciBlacksmithWallMaxMs",
@@ -170,7 +171,7 @@ function readHistoricalLimits(bytes) {
       [["packageFileWarn", "packageFileMax"], ["packageFileWarn", "defaultPackageFileMax"],
         ["scriptWarnBytes", "scriptMaxBytes"], ["defaultScriptWarnBytes", "defaultScriptMaxBytes"],
         ["skillMdWarnBytes", "skillMdMaxBytes"], ["skillMdMaxLines", "skillMdMaxLines"],
-        ["specWarnBytes", "specMaxBytes"]].some(([warn, max]) => !positiveInt(limits[warn]) ||
+        ["reviewerSkillWarnChars", "reviewerSkillMaxChars"], ["specWarnBytes", "specMaxBytes"]].some(([warn, max]) => !positiveInt(limits[warn]) ||
           !positiveInt(limits[max]) || limits[warn] > limits[max]))) throw new Error("Invalid historical policy");
   if (!legacy) readLimits(bytes);
   return limits;
@@ -194,20 +195,24 @@ function thresholdKeys(kind, key, limits) {
   const skillDocument = skill?.[2] === "SKILL.md";
   const reviewer = skill && path.posix.basename(skill[1]) === reviewerPackage;
   const legacy = legacyLimitKeys.some(key => Object.hasOwn(limits ?? {}, key));
-  const expanded = legacy && skill && limits.expandedPackages?.includes(path.posix.basename(skill[1]));
+  const expanded = legacy && skill && limits.expandedPackages.includes(path.posix.basename(skill[1]));
   switch (kind) {
-    case "skill-files": return skill && (legacy ? expanded ? ["packageFileWarn", "packageFileMax"] :
-      ["packageFileWarn", "defaultPackageFileMax"] : limitsPairs[0]);
+    case "skill-files":
+      if (!skill) return null;
+      return legacy && !expanded ? ["packageFileWarn", "defaultPackageFileMax"] : limitsPairs[0];
     case "script-bytes":
-      if (rootScriptPath.test(key)) return legacy ? key.endsWith(".mjs") && ["defaultScriptWarnBytes", "defaultScriptMaxBytes"] : limitsPairs[1];
-      return skill?.[2].startsWith("scripts/") && /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(key) &&
-        (legacy ? expanded || key.endsWith(".mjs") ? ["scriptWarnBytes", "scriptMaxBytes"] : null : limitsPairs[1]);
-    case "skill-md-bytes": return skillDocument && (legacy ? ["skillMdWarnBytes", "skillMdMaxBytes"] : limitsPairs[2]);
-    case "skill-md-lines": return skillDocument && (legacy ? ["skillMdMaxLines", "skillMdMaxLines"] : limitsPairs[3]);
-    case "reviewer-chars": return reviewer && (skillDocument || skill[2] === "references/terminal-adapters.md#herdr") &&
-      legacy && ["reviewerSkillWarnChars", "reviewerSkillMaxChars"];
-    case "spec-bytes": return specPath.test(key) && (legacy ? ["specWarnBytes", "specMaxBytes"] : limitsPairs[4]);
-    case "pitfalls-count": return key === pitfallsPath && [null, null];
+      if (legacy && legacyRootScriptPath.test(key)) return ["defaultScriptWarnBytes", null];
+      if (!legacy && rootScriptPath.test(key)) return limitsPairs[1];
+      if (!skill?.[2].startsWith("scripts/")) return null;
+      if (!legacy || expanded) return limitsPairs[1];
+      return key.endsWith(".mjs") ? ["defaultScriptWarnBytes", "defaultScriptMaxBytes"] : null;
+    case "skill-md-bytes": return skillDocument ? limitsPairs[2] : null;
+    case "skill-md-lines": return skillDocument ? limitsPairs[3] : null;
+    case "reviewer-chars":
+      return legacy && reviewer && (skillDocument || skill[2] === "references/terminal-adapters.md#herdr")
+        ? ["reviewerSkillWarnChars", "reviewerSkillMaxChars"] : null;
+    case "spec-bytes": return specPath.test(key) ? limitsPairs[4] : null;
+    case "pitfalls-count": return key === pitfallsPath ? [null, null] : null;
     default: return null;
   }
 }
@@ -219,7 +224,8 @@ function classifyHeadroom(policy, overrides, { kind, key, value }) {
   const override = Object.hasOwn(overrides, kind);
   const defaults = policy.source === "defaults" || kind === "pitfalls-count";
   const warning = override ? overrides[kind] : defaults ? defaultHeadroom[kind] : policy.limits?.[warningKey];
-  const maximum = policy.source === "defaults" ? defaultHeadroomMaxima[kind] ?? null : policy.limits?.[maximumKey] ?? null;
+  const maximum = policy.source === "defaults" ? defaultHeadroomMaxima[kind] ?? null :
+    maximumKey === null ? null : policy.limits?.[maximumKey] ?? null;
   if (warning === undefined) return null;
   return { warning, maximum, source: override ? "override" : defaults ? "defaults" : policy.source,
     severity: maximum !== null && value > maximum ? "over-limit" : value >= warning ? "warning" : "clear" };
@@ -268,11 +274,17 @@ function headroomSignals(root, overrides, storeRoot) {
     const script = rootScriptPath.test(relative) || inPackage && thresholdKeys("script-bytes", relative, policy.limits);
     const spec = !storeRoot && specPath.test(relative);
     const doc = inPackage && skill[2] === "SKILL.md";
-    if (!script && !spec && !doc && relative !== pitfallsPath) continue;
+    const adapters = inPackage && path.posix.basename(skill[1]) === reviewerPackage &&
+      skill[2] === "references/terminal-adapters.md";
+    if (!script && !spec && !doc && !adapters && relative !== pitfallsPath) continue;
     if (relative.includes("\\")) throw new Error("Invalid tracked path");
     const file = safeVaultPath(root, relative);
     const stat = lstatSync(file);
     if (!stat.isFile()) throw new Error("Invalid tracked file");
+    if (adapters) {
+      const text = readBoundedRegular(file, limitBytes).toString("utf8");
+      if (!/<a id="herdr"><\/a>[\s\S]*?<a id="openspec"><\/a>/.test(text)) throw new Error("Missing bounded Herdr section");
+    }
     if (script) crossing("script-bytes", relative, stat.size);
     if (spec) crossing("spec-bytes", relative, stat.size);
     if (relative === pitfallsPath) crossing("pitfalls-count", relative, countActivePitfalls(root));
@@ -319,14 +331,24 @@ function verifyGateCap(report, check, row, policy) {
   const { warning, maximum, severity } = classifyHeadroom(policy, {}, row);
   const prefix = row.key + ": ";
   const capped = `${row.value}/${maximum} ${row.unit}`;
-  const warningText = check === "packages" ? capped : `${row.value} bytes (headroom warning at ${warning})`;
-  for (const [findings, expected, message] of [
-    [report.warnings, severity === "warning", warningText],
-    [report.failures, severity === "over-limit", capped],
+  const bare = `${row.value} bytes (headroom warning at ${warning})`;
+  const warningTexts = check === "packages" ? [capped] : [bare];
+  if (!policy.limits.expandedPackages) {
+    if (check === "packages") {
+      warningTexts[0] = `${capped} (headroom warning at ${warning}; consider splitting by domain)`;
+    } else {
+      // Retain exact pre-advice captures alongside the current diagnostic.
+      const advice = row.kind === "spec-bytes" ? "consider splitting the capability by domain" : "consider splitting by domain";
+      warningTexts.push(`${bare}; ${advice}`);
+    }
+  }
+  for (const [findings, expected, messages] of [
+    [report.warnings, severity === "warning", warningTexts],
+    [report.failures, severity === "over-limit", [capped]],
   ]) {
     const matches = findings.filter(item => item.check === check && item.message.startsWith(prefix) &&
       /^\d+(?:\/\d+)? (?:bytes|characters)(?: |$)/.test(item.message.slice(prefix.length)));
-    if (matches.length !== Number(expected) || expected && matches[0].message !== prefix + message) {
+    if (matches.length !== Number(expected) || expected && !messages.includes(matches[0].message.slice(prefix.length))) {
       throw new Error("Gate cap measurement not verified");
     }
   }
@@ -387,7 +409,8 @@ export function auditCandidateHeadroom(record, read) {
       observeGateRow(report, row, pin.change_id, policy);
       return { kind, key, value, unit, ...(projected && { projected }), ...result };
     }).sort((a, b) => byText(a.kind, b.kind) || byText(a.key, b.key) || Number(!!a.projected) - Number(!!b.projected));
-    const requiredKinds = ["skill-files", "script-bytes", "spec-bytes", "skill-md-bytes", "skill-md-lines"];
+    const requiredKinds = policy.limits.expandedPackages ? ["script-bytes", "spec-bytes"] :
+      ["skill-files", "script-bytes", "spec-bytes", "skill-md-bytes", "skill-md-lines"];
     const coverage = { required: requiredKinds, observed: requiredKinds.filter(kind => observations.some(row => row.kind === kind)) };
     coverage.complete = coverage.observed.length === coverage.required.length;
     return { status: "measured", change_id: pin.change_id, candidate: pin.candidate,

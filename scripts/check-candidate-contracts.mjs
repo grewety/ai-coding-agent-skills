@@ -149,56 +149,38 @@ export function adviseScriptLength(name, source, warn) {
   }
 }
 
+export const scriptExtension = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i;
+
 export async function checkByteCaps(repo, report, read, packagesInspected = false, readScript = async name => read(repo, name, null)) {
   const { fail, warn } = report;
   checkInstructions(repo, report, read);
-  const directories = [
-    ["scripts", /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i, limits.scriptMaxBytes, limits.scriptWarnBytes],
-    ["openspec/specs", /\/spec\.md$/, limits.specMaxBytes, limits.specWarnBytes],
-  ];
-  // Standalone byte checks still cover scripts when package discovery is unavailable.
-  const skills = path.join(repo, "skills");
-  if (lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const file of filesBelow(skills).filter(file => /(?:^|\/)scripts\/.+\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(file) &&
-      /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(file))) {
-      const name = `skills/${file}`;
-      const info = lstatSync(path.join(repo, name));
-      if (!info.isFile()) { fail(`${name}: expected a regular script file`); continue; }
-      const size = info.size;
-      if (!packagesInspected) {
-        if (size > limits.scriptMaxBytes) fail(`${name}: ${size}/${limits.scriptMaxBytes} bytes`);
-        else if (size >= limits.scriptWarnBytes) warn(`${name}: ${size} bytes (headroom warning at ${limits.scriptWarnBytes})`);
-      }
-      let bytes;
-      try { bytes = await readScript(name); } catch { fail(`${name}: unable to read script`); continue; }
-      if (bytes === null || bytes === undefined) { fail(`${name}: unable to read script`); continue; }
-      const lines = physicalLines(bytes.toString("utf8"));
-      if (lines > limits.scriptMaxLines) {
-        warn(`${name}: ${lines} lines (advisory threshold ${limits.scriptMaxLines}). Consider a split by domain.`);
-      }
-    }
-  }
-  for (const [directory, pattern, maximum, headroom] of directories) {
+  for (const directory of ["skills", "scripts", "openspec/specs"]) {
     const root = path.join(repo, directory);
     const entry = lstatSync(root, { throwIfNoEntry: false });
-    if (directory.startsWith("skills/") && !entry) continue;
+    const packaged = directory === "skills";
+    const spec = directory === "openspec/specs";
+    if (packaged && !entry) continue;
     if (!entry?.isDirectory()) throw new Error("Expected a repository directory: " + directory);
-    for (const file of filesBelow(root).filter(file => pattern.test(file))) {
-      const name = `${directory}/${file}`;
+    const maximum = spec ? limits.specMaxBytes : limits.scriptMaxBytes;
+    const headroom = spec ? limits.specWarnBytes : limits.scriptWarnBytes;
+    const advice = spec ? "consider splitting the capability by domain" : "consider splitting by domain";
+    for (const file of filesBelow(root)) {
+      if (packaged && !/(?:^|\/)scripts\//.test(file)) continue;
+      if (spec && !/\/spec\.md$/.test(file)) continue;
+      if (directory === "scripts" && !scriptExtension.test(file)) continue;
+      const name = directory + "/" + file;
       const info = lstatSync(path.join(repo, name));
-      if (!info.isFile()) { fail(`${name}: expected a regular file`); continue; }
-      const size = info.size;
-      if (maximum !== Infinity && size > maximum) fail(`${name}: ${size}/${maximum} bytes`);
-      else if (size >= headroom) warn(`${name}: ${size} bytes (headroom warning at ${headroom})`);
-      if (directory === "scripts") {
-        let bytes;
-        try { bytes = await readScript(name); } catch { fail(`${name}: unable to read script`); continue; }
-        if (bytes === null || bytes === undefined) { fail(`${name}: unable to read script`); continue; }
-        const lines = physicalLines(bytes.toString("utf8"));
-        if (lines > limits.scriptMaxLines) {
-          warn(`${name}: ${lines} lines (advisory threshold ${limits.scriptMaxLines}). Consider a split by domain.`);
-        }
+      if (!info.isFile()) { fail(name + ": expected a regular file"); continue; }
+      if (!packaged || !packagesInspected) {
+        const size = info.size;
+        if (size > maximum) fail(name + ": " + size + "/" + maximum + " bytes");
+        else if (size >= headroom) warn(name + ": " + size + " bytes (headroom warning at " + headroom + "); " + advice);
       }
+      if (spec || !scriptExtension.test(file)) continue;
+      let bytes;
+      try { bytes = await readScript(name); } catch { fail(name + ": unable to read script"); continue; }
+      if (bytes == null) { fail(name + ": unable to read script"); continue; }
+      adviseScriptLength(name, bytes.toString("utf8"), warn);
     }
   }
 }

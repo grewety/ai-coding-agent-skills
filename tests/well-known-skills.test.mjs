@@ -60,6 +60,9 @@ test("well-known build publishes every skill and all advertised files", async ()
         }
       }
       const source = await readFile(path.join(endpoint, skill.name, "SKILL.md"), "utf8");
+      const lines = source ? source.split(/\r\n?|\n/).length - Number(/[\r\n]$/.test(source)) : 0;
+      assert.ok(Buffer.byteLength(source, "utf8") <= limits.skillMdMaxBytes, skill.name);
+      assert.ok(lines <= limits.skillMdMaxLines, skill.name);
       assert.equal(frontmatterField(source, "name"), skill.name);
       assert.equal(frontmatterField(source, "description"), skill.description);
       if (skill.name === "openspec-delivery") assert.equal(frontmatterField(source, "version"), "1.34.3");

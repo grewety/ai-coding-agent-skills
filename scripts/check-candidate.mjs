@@ -14,6 +14,7 @@ import { parse as parseYaml } from "yaml";
 import { buildWellKnownSkills, discoverSkillPackages } from "./build-well-known-skills.mjs";
 import { canonicalSkillVersion } from "./build-distribution.mjs";
 import {
+  adviseScriptLength, scriptExtension,
   checkArchiveProjection as checkProjectedArchive, checkByteCaps as checkSizes, checkDocTestPaths as checkGuideTestPaths,
   checkStaticContracts as checkContracts, companionGuides, filesBelow, inside, packageFileMaximum, safePath,
 } from "./check-candidate-contracts.mjs";
@@ -160,7 +161,7 @@ export function checkRecursiveCleanupRetries(repo, report, now, readScript = scr
   return scanRecursiveCleanup(repo, report, async name => (await readScript(name)).toString("utf8"), now);
 }
 
-export async function inspectPackages(repo, packages, { record, fail, warn }, readScript = scriptReader(repo)) {
+export async function inspectPackages(repo, packages, { record, fail, warn, deferLineWarnings = false }, readScript = scriptReader(repo)) {
   const copies = new Map();
   const inventories = new Map();
   // These documented commands explicitly select a separate installed companion.
@@ -197,9 +198,11 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
       if (!herdr) fail(`${prefix}: missing bounded Herdr section`);
     }
     for (const file of files) {
-      const script = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|py|sh|ps1|rb|cmd|bat)$/i.test(file);
-      if (file.startsWith("scripts/") && script) {
-        cap(label(file), statSync(path.join(directory, file)).size, limits.scriptMaxBytes, limits.scriptWarnBytes, "bytes");
+      const script = scriptExtension.test(file);
+      if (file.startsWith("scripts/")) {
+        const info = lstatSync(path.join(directory, file));
+        if (!info.isFile()) { fail(label(file) + ": expected a regular file"); continue; }
+        cap(label(file), info.size, limits.scriptMaxBytes, limits.scriptWarnBytes, "bytes");
       }
       const guide = file === "SKILL.md" || /^references\/.*\.md$/.test(file);
       if (!script && !guide) continue;
@@ -209,6 +212,7 @@ export async function inspectPackages(repo, packages, { record, fail, warn }, re
         if (bytes === null || bytes === undefined) { fail(`${label(file)}: unable to read script`); continue; }
       }
       const source = bytes?.toString("utf8") ?? (file === "SKILL.md" ? skill : read(repo, label(file)));
+      if (!deferLineWarnings && script && file.startsWith("scripts/")) adviseScriptLength(label(file), source, warn);
       const references = guide
         ? [...source.matchAll(/(?<![\w/.-])((?:\.{1,2}\/)*scripts\/[\w./-]+\.mjs)\b/g)]
           .map(([, target]) => target.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)) : target)
@@ -705,7 +709,8 @@ export async function checkCandidate({
     let packagesInspected = false;
     await check("packages", async (report) => {
       packages = await discoverSkillPackages({ root: repo });
-      await inspectPackages(repo, packages, report, readScript);
+      // The full gate attributes line advisories to byte_caps for both root and packaged scripts.
+      await inspectPackages(repo, packages, { ...report, deferLineWarnings: true }, readScript);
       packagesInspected = true;
     });
     if (packages) {

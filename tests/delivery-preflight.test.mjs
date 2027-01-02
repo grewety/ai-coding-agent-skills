@@ -954,6 +954,27 @@ test('local feasibility measures package and script bounds and refuses bad evide
   input.feasibility = legacy;
   input.feasibility.host = host;
   const script = path.join(root, 'skills/software-development/openspec-delivery/scripts/x.mjs');
+  const scripts = () => run().checks.find(check => check.id === 'scripts');
+  const verifyPolicy = policy => {
+    const actual = scripts();
+    assert.equal(actual.warningBytes, policy.scriptWarnBytes);
+    assert.equal(actual.capBytes, policy.scriptMaxBytes);
+    assert.equal(actual.scriptLineWarn, policy.scriptMaxLines);
+    assert.equal(packageCheck.packageFileWarn, policy.packageFileWarn);
+    assert.ok(packageCheck.measurements.every(item => item.cap === policy.packageFileMax));
+  };
+  verifyPolicy(limits);
+  const drift = ref('limits.json', { ...limits, scriptWarnBytes: 49_999 });
+  assert.throws(() => verifyPolicy(JSON.parse(readFileSync(drift.file, 'utf8'))), assert.AssertionError);
+  for (const size of [49_999, 50_000]) {
+    writeFileSync(script, ' '.repeat(size));
+    const result = scripts();
+    assert.equal(result.ok, true);
+    const warnings = result.warnings.filter(row => row.path.endsWith('/x.mjs') && row.kind === 'script-bytes');
+    assert.deepEqual(warnings.map(row => [row.bytes, row.threshold]), size === 50_000 ? [[50_000, 50_000]] : []);
+  }
+  writeFileSync(script, '\0' + '\n'.repeat(901));
+  assert.deepEqual(scripts().warnings.filter(row => row.kind === 'script-lines'), []);
   const fixture = path.join(root, 'fixture.js');
   writeFileSync(fixture, Buffer.alloc(60000));
   execFileSync('git', ['-C', root, 'add', 'fixture.js']);
@@ -975,6 +996,15 @@ test('local feasibility measures package and script bounds and refuses bad evide
   writeFileSync(fixture, Buffer.alloc(limits.scriptMaxBytes));
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, true);
   writeFileSync(script, Buffer.alloc(limits.scriptMaxBytes + 1));
+  const reads = [];
+  const bounded = deliveryFeasibility(input, { env, probe: () => true, readScript(file, limit) {
+    assert.equal(limit, limits.scriptMaxBytes);
+    reads.push(file);
+    return readFileSync(file);
+  } });
+  assert.ok(reads.includes(fixture));
+  assert.ok(!reads.includes(script));
+  assert.match(bounded.checks.find(check => check.id === 'scripts').error, /x[.]mjs/);
   assert.equal(run().checks.find((v) => v.id === 'scripts').ok, false);
   const measurements = run().checks.find(v => v.id === 'packages').measurements;
   for (const entry of measurements) {

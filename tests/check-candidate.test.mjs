@@ -2230,6 +2230,7 @@ test("all packaged script types warn at 50,000 bytes and fail above 120,000", as
     "skills/autonomous-ai-agents/autonomous-implementation-review/scripts/bounded-worker.py",
     "skills/delivery-operations/wiki-delivery-sync/scripts/wiki.mjs",
     "skills/delivery-operations/wiki-delivery-sync/scripts/scaffold.mjs",
+    "skills/demo/example/scripts/runner",
   ];
   for (const size of [49_999, 50_000, 120_000, 120_001]) {
     const content = "é".repeat(Math.floor(size / 2)) + " ".repeat(size % 2);
@@ -2237,11 +2238,30 @@ test("all packaged script types warn at 50,000 bytes and fail above 120,000", as
     const result = report();
     await checkByteCaps(repo, result);
     const warnings = size >= 50_000 && size <= 120_000
-      ? files.map(file => `${file}: ${size} bytes (headroom warning at 50000)`) : [];
+      ? files.map(file => `${file}: ${size} bytes (headroom warning at 50000); consider splitting by domain`) : [];
     const failures = size > 120_000 ? files.map(file => `${file}: ${size}/120000 bytes`) : [];
     assert.deepEqual(result.warnings.sort(), warnings.sort());
     assert.deepEqual(result.failures.sort(), failures.sort());
   }
+});
+
+test("standalone inventory caps opaque files and reports source line pressure", async t => {
+  const { repo, put } = await fixture(t);
+  const pkg = "skills/demo/example";
+  await put(pkg + "/SKILL.md", "# Example");
+  await put(pkg + "/scripts/runner", "x".repeat(limits.scriptMaxBytes + 1));
+  await put(pkg + "/scripts/tool.py", "# line\n".repeat(901));
+  await put("scripts/nested/tool.mjs", " ".repeat(limits.scriptWarnBytes));
+  await put("openspec/specs/example/spec.md", " ".repeat(limits.specWarnBytes));
+  const inventory = report();
+  await inspectPackages(repo, [{ name: "example", directory: path.join(repo, pkg) }], inventory);
+  assert.deepEqual(inventory.failures, [pkg + "/scripts/runner: 120001/120000 bytes"]);
+  assert.ok(inventory.warnings.some(message => message.startsWith(pkg + "/scripts/tool.py: 901 lines")));
+  const caps = report();
+  await checkByteCaps(repo, caps);
+  assert.deepEqual(caps.failures, inventory.failures);
+  assert.ok(caps.warnings.includes("scripts/nested/tool.mjs: 50000 bytes (headroom warning at 50000); consider splitting by domain"));
+  assert.ok(caps.warnings.includes("openspec/specs/example/spec.md: 45000 bytes (headroom warning at 45000); consider splitting the capability by domain"));
 });
 
 test("root and packaged scripts warn above 900 lines even below 50,000 bytes", async t => {
@@ -2277,7 +2297,8 @@ test("script byte checks attribute both line advisories to byte_caps and fail cl
   git("-c", "user.name=Candidate fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Base");
   const result = await checkCandidate({ repo, base: "HEAD", skipBuild: true, skipOpenspec: true, skipHermes: true });
   for (const file of [packaged, root]) {
-    assert.ok(result.warnings.some(row => row.check === "byte_caps" && row.message.includes(`${file}: 901 lines`)), file);
+    assert.equal(result.warnings.filter(row => row.message.includes(file + ": 901 lines")).length, 1);
+    assert.ok(result.warnings.some(row => row.check === "byte_caps" && row.message.includes(file + ": 901 lines")), file);
     assert.ok(result.headroomAlerts.some(row => row.check === "byte_caps" && row.message.includes(`${file}: 901 lines`)),
       JSON.stringify({ checks: result.checks, failures: result.failures, warnings: result.warnings }, null, 2));
   }
