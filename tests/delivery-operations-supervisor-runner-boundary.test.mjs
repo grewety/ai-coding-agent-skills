@@ -690,6 +690,25 @@ fixtureTest("pipeline policy: Windows approval replacement", testPolicyCustody);
 
 async function checkCoreBatch(t) {
   const { runCoreBatch } = await loadSupervisor("herdr-core-launch");
+  const { coreScreenReady } = await loadSupervisor("driver-prompt");
+  const footer = "gpt-5.4 · 100% context left";
+  const readyScreen = "› Implement a feature\n" + footer;
+  for (const [agent, composer, marker, prompts] of [
+    ["codex", "› Implement a feature", footer, ["Do you trust the contents of this directory?"]],
+    ["claude", "❯", "? for shortcuts", ["Do you trust the files in this folder?", "Yes, I trust this folder"]],
+    ["agy", "> Ask anything", "AgY · idle", ["Trust this workspace?", "Do you trust the authors of these files?"]],
+  ]) {
+    await t.test(agent + " requires its qualified composer without a modal", () => {
+      const idle = composer + "\r\n  \x1b[32m" + marker + "\x1b[0m  \n";
+      assert.equal(coreScreenReady(idle, marker), true);
+      for (const unknown of ["", "Ready", "Loading…", idle + "unknown", "Esc to interrupt\n" + idle]) {
+        assert.equal(coreScreenReady(unknown, marker), false);
+      }
+      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm"]) {
+        assert.equal(coreScreenReady(prompt + "\n" + idle, marker), false);
+      }
+    });
+  }
   const home = privateFixtureDirectory(await scratch(t));
   function put(file, content) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -724,7 +743,7 @@ async function checkCoreBatch(t) {
       "---\nchange_id: " + change_id + "\nproject: mock\nlane: now\nscope_paths: " + name + "\n---\n");
     const slot = { change_id, brief, phase: "phase1", base, agent: "codex",
       branch: "change/" + change_id, destination: path.join(home, change_id) };
-    selection.slots[change_id] = { ...slot, head: base, initial: true, qualified: true, literal_limit: 500,
+    selection.slots[change_id] = { ...slot, head: base, initial: true, qualified: true, ready_text: footer, literal_limit: 500,
       instructions_sha256, brief_sha256, phase_verified: true, authority_sha256: digest(name), reference: name, scope_paths: name, authorized: true, unoccupied: true,
       issued_at, expires_at, revoked: false, overlap: {}, retired_attempts: [] };
     return slot;
@@ -737,8 +756,9 @@ async function checkCoreBatch(t) {
   const file = path.join(home, "request.json");
   selection.request_sha256 = put(file, request);
   const trees = new Map(), terminals = [], sends = [], calls = [];
-  let drift = false, fail = false, interrupt = false;
-  let main = base, dirty = false, startup = 0, polls = 0;
+  let drift = false, fail = false, interrupt = false, pending = false;
+  let main = base, dirty = false, startup = 0, screen = readyScreen;
+  const beforeInput = [];
   function git(cwd, args) {
     calls.push(args);
     const [cmd, op] = args;
@@ -764,18 +784,16 @@ async function checkCoreBatch(t) {
     if (cmd === "ls") {
       if (startup === 1) {
         startup++;
-        polls++;
         return JSON.stringify({ terminals: terminals.map(row => ({ ...row, agent: null })) });
       }
       return JSON.stringify({ terminals });
     }
     if (cmd === "read") {
-      polls++;
       if (startup === 2) {
         startup++;
         return JSON.stringify({ text: "Trust this folder?" });
       }
-      return JSON.stringify({ text: "Ready" });
+      return JSON.stringify({ text: screen });
     }
     if (cmd === "run") {
       assert.deepEqual(args.slice(-5), ["--", "codex", "--no-daemon", "-c", "tui.notifications=false"]);
@@ -790,7 +808,15 @@ async function checkCoreBatch(t) {
       const row = terminals.find(item => item.address === address);
       return JSON.stringify(drift ? { ...row, pid: 9876 } : row);
     }
+    if (cmd === "keys") {
+      assert.equal(pending, true);
+      assert.deepEqual(args.slice(1), [address, "enter", "--json"]);
+      assert.deepEqual(calls.at(-2).slice(0, 2), ["read", address]);
+      pending = false;
+      return '{"ok":true}';
+    }
     if (cmd === "send") {
+      beforeInput.push(calls.at(-2).slice(0, 2));
       sends.push(args);
       if (fail) throw new Error("private transcript");
       return '{"sent":true}';
@@ -804,10 +830,24 @@ async function checkCoreBatch(t) {
           "delivered-" + digest(terminals.at(-1).labels.attempt) + ".json"))) return { ...selection, paused: true };
         return selection;
       }
-      return { ...query, session: query.terminal.id, observed_at: new Date().toISOString(), status: "delivered" };
+      return { ...query, session: query.terminal.id, observed_at: new Date().toISOString(),
+        status: pending ? "pending-exact-draft" : "delivered" };
     } };
   const launch = (...flags) => runCoreBatch(["--wave-launch", file, ...flags], adapters);
-  assert.equal((await launch("--dry-run", "--json")).code, "preview");
+  function snapshot() {
+    return ["", ...fs.readdirSync(home, { recursive: true }).sort()].map(relative => {
+      const stat = fs.lstatSync(path.join(home, relative));
+      return [relative, stat.mtimeMs, stat.size, stat.mode];
+    });
+  }
+  async function preview(mode) {
+    const before = snapshot(), count = calls.length;
+    const result = await runCoreBatch([mode, file, "--dry-run", "--json"], adapters);
+    assert.equal(result.code, "preview");
+    assert.equal(calls.length, count);
+    assert.deepEqual(snapshot(), before);
+  }
+  await preview("--wave-launch");
   assert.equal(calls.length, 0);
   assert.equal((await launch("--batch-grant")).ok, false);
   put(file, JSON.stringify(request).replace("{", '{"schema_version":1,'));
@@ -837,7 +877,7 @@ async function checkCoreBatch(t) {
   assert.equal(manualRecord.base, base);
   const priorTrees = trees.size;
   sends.length = 0;
-  polls = 0;
+  beforeInput.length = 0;
   grant.issued_at_ms = Date.now();
   const grantFile = path.join(root, "grant.json");
   const grant_sha256 = put(grantFile, grant);
@@ -864,6 +904,9 @@ async function checkCoreBatch(t) {
   assert.equal((await launch()).slots[0].reason_code, "custody");
   main = base;
   const last = selection.slots[slots[1].change_id];
+  delete last.ready_text;
+  assert.equal((await launch()).code, "admission-held");
+  last.ready_text = footer;
   last.literal_limit = 10;
   assert.equal((await launch()).code, "admission-held");
   assert.equal(trees.size, priorTrees);
@@ -872,7 +915,7 @@ async function checkCoreBatch(t) {
   startup = 1;
   interrupt = true;
   const partial = await launch();
-  assert.equal(polls, 3);
+  assert.equal(startup, 3);
   assert.deepEqual(partial.slots.map(s => s.outcome), ["completed", "held"]);
   interrupt = false;
   const start = path.join(root, "waves", wave_id, "wave-launch.json");
@@ -912,6 +955,7 @@ async function checkCoreBatch(t) {
   });
   selection.request_sha256 = put(file, { ...request, slots: grants });
   const relay = () => runCoreBatch(["--batch-grant", file, "--json"], adapters);
+  await preview("--batch-grant");
   last.finish = false;
   assert.equal((await relay()).slots[1].reason_code, "authority");
   assert.equal(sends.length, 2);
@@ -919,6 +963,12 @@ async function checkCoreBatch(t) {
   drift = true;
   assert.equal((await relay()).slots[0].reason_code, "custody");
   drift = false;
+  for (screen of ["", "Unknown screen", "Permission required\n" + readyScreen, "Trust this folder?\n" + readyScreen]) {
+    assert.equal((await relay()).slots[0].reason_code, "custody");
+    assert.equal(sends.length, 2);
+    assert.equal(fs.existsSync(path.join(root, grants[0].change_id, "supervisor-decision.json")), false);
+  }
+  screen = readyScreen;
   main = "c".repeat(40);
   selection.history_complete = false;
   put(path.join(root, "unrelated-" + "0".repeat(26), "driver-handover.json"), { legacy: true });
@@ -937,10 +987,13 @@ async function checkCoreBatch(t) {
   assert.equal((await relay()).slots[0].reason_code, "custody");
   const checkpoint = JSON.parse(fs.readFileSync(grants[1].checkpoint));
   last.checkpoint_sha256 = put(grants[1].checkpoint, { ...checkpoint, state: "blocked", blocker: "dirty" });
+  pending = true;
   assert.equal((await relay()).ok, true);
+  assert.equal(pending, false);
   assert.equal(sends.length, 4);
   assert.match(sends.at(-1)[2], /supervisor-decision\.json/);
   assert.ok(sends.at(-1)[2].length <= 650);
   assert.equal((await relay()).ok, false);
   assert.equal(sends.length, 4);
+  assert.deepEqual(beforeInput, sends.map(([, address]) => ["read", address]));
 }

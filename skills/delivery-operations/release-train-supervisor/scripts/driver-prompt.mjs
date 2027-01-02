@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,22 @@ const changeId = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 const sha = /^[0-9a-f]{40}$/;
 const control = /[\p{Cc}]/u;
 const agents = new Set(["codex", "claude", "agy", "grok", "hermes"]);
+
+// The host qualifies an idle footer for the selected client. Earlier output is never readiness.
+export function coreScreenReady(text, marker) {
+  if (typeof text !== "string" || typeof marker !== "string" || !marker.trim() || control.test(marker)) return false;
+  const visible = stripVTControlCharacters(text).trimEnd();
+  if (visible.split(/\r?\n/).at(-1).trim() !== marker.trim()) return false;
+  const screen = visible.replace(/\s+/g, " ");
+  const dialogs = [
+    /\btrust(?:ed)?\b.{0,100}\b(?:folder|directory|workspace|files?|project|repository|authors?|contents?)\b/i,
+    /\b(?:do you trust|i trust|workspace trust|trust and continue|untrusted)\b/i,
+    /\b(?:permission required|requires? permission|grant permission|requesting permission|confirm(?:ation)?|approve|decline)\b/i,
+    /\b(?:allow (?:once|always|this)|always allow|do you want to|would you like to|press enter to proceed)\b/i,
+    /\ballow\b.{0,120}\?|\by\s*\/\s*n\b|\besc to (?:interrupt|cancel)\b/i,
+  ];
+  return !dialogs.some(pattern => pattern.test(screen));
+}
 
 function need(condition, message) {
   if (!condition) throw new Error(message);

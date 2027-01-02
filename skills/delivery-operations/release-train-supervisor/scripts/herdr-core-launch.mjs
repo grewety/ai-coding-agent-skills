@@ -8,7 +8,7 @@ import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
 import { parseRecordJson, publishBytes, readBytes, verifyPrivateDirectory, withPrivateRecordUpdate,
   privateRecordsRoot } from "./record-io.mjs";
-import { renderDriverBrief, storeDriverBrief, verifyPlanningTransport, wikiHeader } from "./driver-prompt.mjs";
+import { coreScreenReady, renderDriverBrief, storeDriverBrief, verifyPlanningTransport, wikiHeader } from "./driver-prompt.mjs";
 import { validStructure, admitRelay, publishRelay, launchHistoryReader, relayHistory,
   coreGrantBounds, privateEvidence, utc } from "./handover-write.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -399,11 +399,13 @@ function selection(batch) {
     meta.type === "project" && (meta.project_key ?? project) === project &&
     (meta.repo ?? meta.repository) === binding.repository && safeText(binding.repository) &&
     safeText(observed.origin) && observed.repository === binding.repository, "Admission");
-  const pins = [observed.origin, observed.profile_sha256, observed.space, observed.claim_id,
+  const markers = slots.map(({ change_id }) => [change_id, observed.slots[change_id].ready_text]);
+  const pins = [markers, observed.origin, observed.profile_sha256, observed.space, observed.claim_id,
     observed.grant_sha256, observed.wave_train, observed.claim_wave_train, observed.recovery_reference,
     hash(readBytes(local, 1024 * 1024)), identify(root).id];
   need(!batch.pins || equal(batch.pins, pins), "Project substitution");
   batch.pins = pins;
+  batch.markers = new Map(markers);
   batch.origin = observed.origin;
   const nowDir = path.join(directory, "briefs", "now");
   const active = readdirSync(nowDir).filter(name => name.endsWith(".md")).map(name => name.slice(0, -3));
@@ -418,6 +420,7 @@ function selection(batch) {
     need(header.change_id === change && header.project === project && header.lane === "now" &&
       proof.brief_sha256 === hash(readBytes(brief, 1024 * 1024)) && proof.scope_paths === header.scope_paths &&
       safeText(proof.scope_paths) && proof.agent === slot.agent && proof.qualified === true &&
+      safeText(proof.ready_text) && proof.ready_text.length <= 120 && !/^ready$/i.test(proof.ready_text) &&
       proof.phase === slot.phase && proof.change_id === change && proof.base === slot.base &&
       proof.authorized === true && proof.revoked === false && utc(proof.issued_at) <= now &&
       utc(proof.expires_at) > now && safeText(proof.reference) && !refs.has(proof.reference), "Phase authority");
@@ -568,11 +571,14 @@ function binding(batch, slot, workspace, attempt, address, startup) {
     startup.identity ??= current;
     need(equal(startup.identity, current), "Startup identity changed");
     if (!ready) return null;
-    const screen = JSON.parse(batch.call(["read", address, "--lines", "100", "--json"]));
-    need(!screen.error && typeof screen.text === "string", "Missing startup screen");
-    if (/trust (?:this|the) (?:folder|directory|workspace)\?/i.test(screen.text)) return null;
   }
   need(ready, "Agent unavailable");
+  const screen = JSON.parse(batch.call(["read", address, "--lines", "100", "--json"]));
+  need(!screen.error && typeof screen.text === "string", "Missing agent screen");
+  if (!coreScreenReady(screen.text, batch.markers.get(slot.change_id))) {
+    if (startup) return null;
+    throw new Error("Agent composer unavailable");
+  }
   return current;
 }
 
@@ -789,6 +795,7 @@ function deliver(batch, slot, plan, dir) {
   };
   save(path.join(dir, "input-" + key + ".json"), intent);
   check();
+  verifySession(batch, slot, plan.record, plan.workspace);
   batch.reason = "delivery";
   const response = JSON.parse(batch.call(["send", terminal.address, plan.line, "--json"]));
   need(response && !response.error && response.sent !== false, "Send failed");
