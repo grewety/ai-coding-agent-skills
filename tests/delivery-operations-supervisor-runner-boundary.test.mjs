@@ -506,9 +506,13 @@ fixtureTest("symlinked Core CLI runs its entrypoint and Windows keeps the proven
   const scripts = fileURLToPath(new URL("release-train-supervisor/scripts", skills));
   const link = path.join(root, "linked-scripts");
   await symlink(scripts, link, process.platform === "win32" ? "junction" : "dir");
-  const cli = childProcess.spawnSync(process.execPath, [path.join(link, "herdr-core-launch.mjs")], { encoding: "utf8" });
-  assert.equal(cli.status, 1);
-  assert.match(cli.stderr, /Usage: herdr-core-launch/);
+  for (const flags of [[], ["--json"], ["--dry-run"]]) {
+    const cli = childProcess.spawnSync(process.execPath, [path.join(link, "herdr-core-launch.mjs"), ...flags],
+      { encoding: "utf8" });
+    assert.equal(cli.status, 1);
+    assert.match(cli.stderr, /Usage: herdr-core-launch/);
+    assert.equal(cli.stdout, "");
+  }
 
   const { runCoreLifecycle } = await loadSupervisor("herdr-windows-run");
   const request = { name: "fixture", profile: "regular", direct: true, space: "alpha", attempt: "one",
@@ -692,6 +696,10 @@ async function checkCoreBatch(t) {
   const { runCoreBatch } = await loadSupervisor("herdr-core-launch");
   const { coreScreenReady } = await loadSupervisor("driver-prompt");
   const footer = "gpt-5.4 · 100% context left";
+  const history = [
+    "Plan frozen. Waiting for the Supervisor to approve the plan.",
+    "Checkpoint written. Awaiting operator confirmation before finish.",
+  ].join("\n");
   const readyScreen = "› Implement a feature\n" + footer;
   for (const [agent, composer, marker, prompts] of [
     ["codex", "› Implement a feature", footer, ["Do you trust the contents of this directory?"]],
@@ -701,10 +709,14 @@ async function checkCoreBatch(t) {
     await t.test(agent + " requires its qualified composer without a modal", () => {
       const idle = composer + "\r\n  \x1b[32m" + marker + "\x1b[0m  \n";
       assert.equal(coreScreenReady(idle, marker), true);
+      assert.equal(coreScreenReady(history + "\n" + idle, marker), true);
+      assert.equal(coreScreenReady("Would you like to review the trusted folder?\n" + idle, marker), true);
+      assert.equal(coreScreenReady("❯ Would you like to proceed?\n" + marker, marker), false);
+      assert.equal(coreScreenReady("Trust this folder?\n" + "old output\n".repeat(100) + idle, marker), true);
       for (const unknown of ["", "Ready", "Loading…", idle + "unknown", "Esc to interrupt\n" + idle]) {
         assert.equal(coreScreenReady(unknown, marker), false);
       }
-      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm"]) {
+      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm", "1. Yes, proceed", "[y/n]"]) {
         assert.equal(coreScreenReady(prompt + "\n" + idle, marker), false);
       }
     });
@@ -759,6 +771,7 @@ async function checkCoreBatch(t) {
   let drift = false, fail = false, interrupt = false, pending = false;
   let main = base, dirty = false, startup = 0, screen = readyScreen;
   const beforeInput = [];
+  let draftReads = 0;
   function git(cwd, args) {
     calls.push(args);
     const [cmd, op] = args;
@@ -792,6 +805,10 @@ async function checkCoreBatch(t) {
       if (startup === 2) {
         startup++;
         return JSON.stringify({ text: "Trust this folder?" });
+      }
+      if (pending && sends.length === 4) {
+        draftReads++;
+        return JSON.stringify({ text: history + "\n› " + sends.at(-1)[2] + "\n" + footer });
       }
       return JSON.stringify({ text: screen });
     }
@@ -968,7 +985,7 @@ async function checkCoreBatch(t) {
     assert.equal(sends.length, 2);
     assert.equal(fs.existsSync(path.join(root, grants[0].change_id, "supervisor-decision.json")), false);
   }
-  screen = readyScreen;
+  screen = history + "\n" + readyScreen;
   main = "c".repeat(40);
   selection.history_complete = false;
   put(path.join(root, "unrelated-" + "0".repeat(26), "driver-handover.json"), { legacy: true });
@@ -990,6 +1007,7 @@ async function checkCoreBatch(t) {
   pending = true;
   assert.equal((await relay()).ok, true);
   assert.equal(pending, false);
+  assert.equal(draftReads, 2);
   assert.equal(sends.length, 4);
   assert.match(sends.at(-1)[2], /supervisor-decision\.json/);
   assert.ok(sends.at(-1)[2].length <= 650);

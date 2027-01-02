@@ -18,17 +18,26 @@ const agents = new Set(["codex", "claude", "agy", "grok", "hermes"]);
 // The host qualifies an idle footer for the selected client. Earlier output is never readiness.
 export function coreScreenReady(text, marker) {
   if (typeof text !== "string" || typeof marker !== "string" || !marker.trim() || control.test(marker)) return false;
-  const visible = stripVTControlCharacters(text).trimEnd();
-  if (visible.split(/\r?\n/).at(-1).trim() !== marker.trim()) return false;
-  const screen = visible.replace(/\s+/g, " ");
+  const lines = stripVTControlCharacters(text).trimEnd().split(/\r?\n/);
+  if (lines.pop().trim() !== marker.trim()) return false;
+  // Only inspect the bottom prompt and adjacent menu rows. Checkpoint prose is transcript history.
+  const prompt = lines.slice(-6).map(line => line.replace(/^[\s│┃]+/u, "").trimEnd());
+  const composer = prompt.findLastIndex(line => /^[›❯>]/u.test(line));
   const dialogs = [
-    /\btrust(?:ed)?\b.{0,100}\b(?:folder|directory|workspace|files?|project|repository|authors?|contents?)\b/i,
-    /\b(?:do you trust|i trust|workspace trust|trust and continue|untrusted)\b/i,
-    /\b(?:permission required|requires? permission|grant permission|requesting permission|confirm(?:ation)?|approve|decline)\b/i,
-    /\b(?:allow (?:once|always|this)|always allow|do you want to|would you like to|press enter to proceed)\b/i,
-    /\ballow\b.{0,120}\?|\by\s*\/\s*n\b|\besc to (?:interrupt|cancel)\b/i,
+    /^(?:do you trust|i trust|yes,? i trust|workspace trust|trust and continue|untrusted)\b/i,
+    /^trust\b.{0,100}\b(?:folder|directory|workspace|files?|project|repository|authors?|contents?)\b/i,
+    /^(?:permission required|grant permission|requesting permission|confirmation required)\b/i,
+    /^(?:confirm|approve|decline)(?:$|[?:]|\s+.*\?)/i,
+    /^(?:allow (?:once|always|this)|always allow|press enter to (?:confirm|proceed))\b/i,
+    /^allow\b.*\?/i,
+    /^\d+[.)]\s*(?:yes|no|allow|deny|approve|decline|confirm|trust)\b/i,
+    /\by\s*\/\s*n\b|\besc to (?:interrupt|cancel)\b/i,
   ];
-  return !dialogs.some(pattern => pattern.test(screen));
+  return !prompt.some((row, index) => {
+    const line = row.replace(/^[›❯>]\s*/u, "");
+    if (index >= composer && /^(?:would you like to|do you want to)\b.*\?/i.test(line)) return true;
+    return dialogs.some(pattern => pattern.test(line));
+  });
 }
 
 function need(condition, message) {

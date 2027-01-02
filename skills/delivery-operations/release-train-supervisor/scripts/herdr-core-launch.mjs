@@ -10,7 +10,7 @@ import { parseRecordJson, publishBytes, readBytes, verifyPrivateDirectory, withP
   privateRecordsRoot } from "./record-io.mjs";
 import { coreScreenReady, renderDriverBrief, storeDriverBrief, verifyPlanningTransport, wikiHeader } from "./driver-prompt.mjs";
 import { validStructure, admitRelay, publishRelay, launchHistoryReader, relayHistory,
-  coreGrantBounds, privateEvidence, utc } from "./handover-write.mjs";
+  waveState, readBound, safeText, privateEvidence, utc } from "./handover-write.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
 
 const terminalAddress = /^t[0-9a-z]+$/;
@@ -207,8 +207,6 @@ const token = /^[a-z0-9][a-z0-9_-]{0,90}$/;
 const revision = /^[a-f0-9]{40}$/;
 const hash = input => createHash("sha256").update(input).digest("hex");
 const present = file => lstatSync(file, { throwIfNoEntry: false });
-const safeText = value => typeof value === "string" && value.trim() === value && value.length &&
-  !/[\p{Cc}\u2028\u2029]/u.test(value);
 
 function exact(value, keys) {
   need(value && typeof value === "object" && !Array.isArray(value) &&
@@ -461,51 +459,6 @@ function checkPhaseRecords(root, slot, proof, now) {
   }
   need(proof.phase_verified === true && safeText(proof.authority_sha256) &&
     /^[0-9a-f]{64}$/.test(proof.authority_sha256), "Unsealed phase authority");
-}
-
-function readBound(file, digest) {
-  const value = privateEvidence(file);
-  const bytes = readBytes(file, 65536, { ownerOnly: true });
-  need(hash(bytes) === digest && equal(parseRecordJson(bytes), value), "Seal changed");
-  return value;
-}
-
-function waveState(batch, observation) {
-  batch.reason = "authority";
-  const { root, request, launch } = batch;
-  const { project, wave_id, slots } = request;
-  const now = Date.now();
-  need(typeof observation.wave_train === "boolean" && typeof observation.claim_wave_train === "boolean",
-    "Unclear wave bounds");
-  let grant;
-  if (observation.wave_train || observation.claim_wave_train) {
-    const raw = readBound(path.join(root, "grant.json"), observation.grant_sha256);
-    grant = coreGrantBounds(root, raw, observation, launch);
-    need(grant.project === project && grant.grant_id === observation.grant_id && safeText(grant.grant_id) &&
-      utc(grant.deadline) === utc(observation.deadline) && utc(grant.deadline) > now && utc(grant.issued_at) <= now &&
-      grant.revoked !== true && observation.grant_current === true && (!launch || observation.route_separated === true) &&
-      ["auto_promote", "auto_approve"].every(key => typeof grant[key] === "boolean" &&
-        grant[key] === observation[key]) && !["change_id", "phase", "action", "decision", "grants",
-        "decision_id", "approval", "planCommit", "candidate"].some(key => Object.hasOwn(grant, key)),
-      "Wave-Train authority");
-    if (launch) need(Number.isSafeInteger(grant.waves_remaining) && grant.waves_remaining >= 0 &&
-      observation.dedicated === true, "Wave ceiling");
-  }
-  if (!launch) return { grant };
-  batch.reason = "history";
-  const state = batch.readHistory(root, project, grant, now);
-  const start = state.byWave.get(wave_id);
-  if (start) {
-    need(start.route !== "tick" && start.grant_id === (grant?.grant_id ?? null) && slots.every(slot => start.changes.includes(slot.change_id)) &&
-      (batch.start ? equal(start, batch.start) : observation.recovery === true &&
-        safeText(observation.recovery_reference) && observation.recovery_reference !== observation.reference &&
-        observation.reconciled === true), "Wave already started");
-  } else {
-    need(!batch.start && !observation.recovery && (!grant || state.consumed < grant.waves_remaining),
-      "No capacity or missing start");
-  }
-  if (grant) need(state.consumed <= grant.waves_remaining, "Contradictory balance");
-  return { ...state, start, grant };
 }
 
 function save(file, value, replace = false, beforePublish) {
@@ -875,7 +828,7 @@ export async function runCoreBatch(args, adapters = {}) {
 
 if (isEntrypoint(process.argv[1])) {
   const args = process.argv.slice(2);
-  if (args.some(arg => ["--wave-launch", "--batch-grant", "--dry-run", "--json"].includes(arg))) {
+  if (args[0] === "--wave-launch" || args[0] === "--batch-grant") {
     runCoreBatch(args).then(result => {
       console.log(JSON.stringify(result));
       if (!result.ok) process.exitCode = 1;

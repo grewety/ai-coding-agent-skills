@@ -6,7 +6,7 @@ import {
   fsyncSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual as equal, parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { grantDigest, validatedGrant } from "./wave-train-lifecycle.mjs";
 import { effectiveBounds } from "./wave-train-extensions.mjs";
@@ -556,6 +556,56 @@ function entries(directory) {
     need(entry.isDirectory() || entry.isFile(), "Unsafe history entry");
     return { name: entry.name, directory: entry.isDirectory(), file: path.join(directory, entry.name) };
   });
+}
+
+export const safeText = value => typeof value === "string" && value.trim() === value && value.length &&
+  !/[\p{Cc}\u2028\u2029]/u.test(value);
+
+export function readBound(file, digest) {
+  const value = privateEvidence(file);
+  const bytes = readBytes(file, 65536, { ownerOnly: true });
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  need(actual === digest && equal(parseRecordJson(bytes), value), "Seal changed");
+  return value;
+}
+
+export function waveState(batch, observation) {
+  batch.reason = "authority";
+  const { root, request, launch } = batch;
+  const { project, wave_id, slots } = request;
+  const now = Date.now();
+  need(typeof observation.wave_train === "boolean" && typeof observation.claim_wave_train === "boolean",
+    "Unclear wave bounds");
+  let grant;
+  if (observation.wave_train || observation.claim_wave_train) {
+    const raw = readBound(path.join(root, "grant.json"), observation.grant_sha256);
+    grant = coreGrantBounds(root, raw, observation, launch);
+    need(grant.project === project && grant.grant_id === observation.grant_id && safeText(grant.grant_id) &&
+      utc(grant.deadline) === utc(observation.deadline) && utc(grant.deadline) > now && utc(grant.issued_at) <= now &&
+      grant.revoked !== true && observation.grant_current === true && (!launch || observation.route_separated === true) &&
+      ["auto_promote", "auto_approve"].every(key => typeof grant[key] === "boolean" &&
+        grant[key] === observation[key]) && !["change_id", "phase", "action", "decision", "grants",
+        "decision_id", "approval", "planCommit", "candidate"].some(key => Object.hasOwn(grant, key)),
+      "Wave-Train authority");
+    if (launch) need(Number.isSafeInteger(grant.waves_remaining) && grant.waves_remaining >= 0 &&
+      observation.dedicated === true, "Wave ceiling");
+  }
+  if (!launch) return { grant };
+  batch.reason = "history";
+  const state = batch.readHistory(root, project, grant, now);
+  const start = state.byWave.get(wave_id);
+  if (start) {
+    need(start.route !== "tick" && start.grant_id === (grant?.grant_id ?? null) &&
+      slots.every(slot => start.changes.includes(slot.change_id)) &&
+      (batch.start ? equal(start, batch.start) : observation.recovery === true &&
+        safeText(observation.recovery_reference) && observation.recovery_reference !== observation.reference &&
+        observation.reconciled === true), "Wave already started");
+  } else {
+    need(!batch.start && !observation.recovery && (!grant || state.consumed < grant.waves_remaining),
+      "No capacity or missing start");
+  }
+  if (grant) need(state.consumed <= grant.waves_remaining, "Contradictory balance");
+  return { ...state, start, grant };
 }
 
 // Canonical runner grants use epoch times and immutable ceilings. Only the

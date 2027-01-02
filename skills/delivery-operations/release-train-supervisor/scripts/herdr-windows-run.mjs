@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { lookupExecutable } from "./orca-driver-adapter.mjs";
 
 import { publishBytes, readBytes } from "./record-io.mjs";
-import { coreScreenReady, verifyPlanningTransport } from "./driver-prompt.mjs";
+import { verifyPlanningTransport } from "./driver-prompt.mjs";
 import { codexArguments, driverBriefDirectory, observeAgentCompletion, storeDriverBrief, validateCorePrompt } from "./driver-prompt.mjs";
 export { coreLiteralPromptMode, observeAgentCompletion } from "./driver-prompt.mjs";
 
@@ -173,7 +173,9 @@ export async function runCoreLifecycle(request, { call, persist, identify = dire
       const observed = inspect(binding.address);
       if (request.direct && !liveRegularAgent(observed, request.agent)) return false;
       const transcript = read(observed);
-      return coreScreenReady(transcript, request.readyMarker);
+      need(request.route !== "integrated" || !transcript.includes("Trust this folder?"),
+        "Codex is waiting for worktree trust");
+      return transcript.includes(request.readyMarker);
     }, "Agent startup deadline exceeded");
     const ready = inspect(binding.address);
     need(!request.direct || liveRegularAgent(ready, request.agent), "Core Driver agent changed before input");
