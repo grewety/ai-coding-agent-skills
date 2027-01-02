@@ -709,7 +709,10 @@ async function checkCoreBatch(t) {
     const starting = "• Starting MCP servers (0/2) (1s • esc to interrupt)";
     const thinking = "✻ Thinking… (12s · esc to interrupt)";
     assert.equal(coreScreenReady(working, footer), false);
-    assert.equal(coreScreenReady(starting + "\n\n" + readyScreen, footer), false);
+    for (const status of [starting, "◦ Working (3s • esc to interrupt)", "⠋ Thinking... (esc to cancel, 3s)",
+      "✦ Loading (esc to interrupt)", "… Working (2s · esc to cancel)"]) {
+      assert.equal(coreScreenReady(status + "\n\n" + readyScreen, footer), false, status);
+    }
     for (const box of ["\n\n────\n❯\n────\n", "\n\n────\n\n❯\n\n\n────\n\n"]) {
       assert.equal(coreScreenReady(thinking + box + "  ? for shortcuts", "? for shortcuts"), false);
     }
@@ -718,6 +721,7 @@ async function checkCoreBatch(t) {
   await t.test("menu selectors cannot establish an idle composer", () => {
     assert.equal(coreScreenReady(approval, footer), false);
     for (const menu of ["Do you want to proceed?\n❯ Yes\n  No", "› Allow\n  Deny", "> No", "Yes\nNo",
+      "❯ PostgreSQL\n  SQLite\nEnter to select · Esc to cancel",
       "❯ 1. Yes\n  2. No", "❯ Allow this action\n  Deny"]) {
       assert.equal(coreScreenReady(menu + "\n" + footer, footer), false, menu);
     }

@@ -27,6 +27,7 @@ export function coreScreenReady(text, marker) {
   const composer = prompt.findLastIndex(row => cursor.test(row) && !option.test(row.replace(cursor, "")));
   // A working agent can keep the composer and idle footer visible below its status.
   const busy = /^(?:[•✻✶✳✽✢·*](?:.*[•·(])?\s*)?esc to (?:interrupt|cancel)\b/i;
+  const busyHint = /\([^()\n]*\besc to (?:interrupt|cancel)\b/i;
   const modalHeaders = [
     /^(?:do you trust|i trust|yes,? i trust|workspace trust|trust and continue|untrusted)\b/i,
     /^trust\b.{0,100}\b(?:folder|directory|workspace|files?|project|repository|authors?|contents?)\b/i,
@@ -36,12 +37,13 @@ export function coreScreenReady(text, marker) {
   ];
   const activeControls = [
     option,
+    /\besc to (?:interrupt|cancel)\b/i,
     /^(?:would you like to|do you want to)\b.*\?/i,
     /\by\s*\/\s*n\b/i,
   ];
   return !prompt.some((row, index) => {
     const line = row.replace(cursor, "");
-    return busy.test(line) || modalHeaders.some(pattern => pattern.test(line)) ||
+    return busy.test(line) || busyHint.test(line) || modalHeaders.some(pattern => pattern.test(line)) ||
       (index >= composer && activeControls.some(pattern => pattern.test(line)));
   });
 }
