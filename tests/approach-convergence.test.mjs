@@ -1566,6 +1566,34 @@ async function integrationLifecycle(t, condition) {
     assert.equal(state.phase, 'finish');
     assert.equal(state.usage.cumulative, 9);
     assert.equal(state.limits.cumulative, 8);
+    if (condition === 'finish') {
+      await t.test('integrated finish admits assess-control but keeps disposition sealed', () => {
+        assert.equal(state.integration.integrated, merged);
+        const id = 'finish-control';
+        const before = recoveryBoundary('recovery', input);
+        const fields = { phase: 'finish', spend: before.spend,
+          route: { ...f.route, session: 'finish-inspector' } };
+        const record = (event, observation) => recoveryBoundary('record-recovery', { ...input, event, observation });
+        assert.throws(() => record(f.decision('disposition', id, fields)), /Recovery is sealed at integration/);
+        const reserved = record(f.decision('assess-control', id, fields));
+        assert.equal(reserved.pending, id);
+        f.request.previous = reserved.head;
+        const settlement = { kind: 'settle', previous: reserved.head, reservation: id, verified: true,
+          assessment: { ...f.assessment, evidence: f.digest('finish inspection') },
+          actual: { minutes: 1, packets: 0, invocationTokens: 50, runTokens: 50, changeTokens: 50, usdMicros: 10 } };
+        f.request.previous = record(settlement, f.pin('finish-observation', settlement)).head;
+        const settled = f.inspectRecovery(f.request);
+        assert.equal(settled.phase, 'finish');
+        assert.deepEqual(settled.integration, state.integration);
+        assert.equal(settled.pending, null);
+        assert.deepEqual(recoveryBoundary('recovery', input).counters.packets, before.counters.packets);
+        assert.deepEqual(settled.held, state.held);
+        assert.deepEqual(settled.limits, state.limits);
+        assert.deepEqual(settled.usage, { ...state.usage, minutes: state.usage.minutes + 1,
+          runTokens: state.usage.runTokens + 50, changeTokens: state.usage.changeTokens + 50,
+          usdMicros: state.usage.usdMicros + 10 });
+      });
+    }
   } else assert.throws(advance);
   for (const command of ['archive-change', 'stamp-promoted-specs']) {
     assert.equal(recoveryBoundary(command, input), undefined);
