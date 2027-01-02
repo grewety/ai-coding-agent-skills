@@ -1411,6 +1411,20 @@ test("paid USD reservations serialize and detect loss of a complete pair", async
   await assert.rejects(failoverLedger(spend, caps, head));
 });
 
+test("control settlements leave nine packets after eleven and block the twenty-first", () => {
+  const budget = { maxRounds: 4, maxChangeTokens: 20000, maxPackets: 20 };
+  const effective = { budget, maxReviews: 12, assessmentCharges: { packets: 0, changeTokens: 900 } };
+  const scope = { phase: "execution", purpose: "candidate", upperTokens: 900, invocations: 9 };
+  const reservations = [{ phase: "planning", purpose: "approach", invocations: 11, upperTokens: 1100 }];
+  const sample = { spend: { scope }, effective, reservations, settlements: new Map(), plannedRounds: 1, expect: {} };
+  const cost = plannedReviewCost(sample);
+  assert.equal(cost.remainingPackets, 9);
+  assert.equal(cost.remainingTokens, 18000);
+  reservations.push(scope);
+  assert.throws(() => plannedReviewCost({ ...sample, spend: { scope: { ...scope, invocations: 1 } } }),
+    /with 0 packets available/);
+});
+
 test("assessment charges reduce packet and token headroom without consuming ordinary rounds", () => {
   const budget = { maxRounds: 4, maxChangeTokens: 100, maxPackets: 10 };
   const effective = { budget, maxReviews: 3, assessmentCharges: { packets: 9, changeTokens: 55 } };

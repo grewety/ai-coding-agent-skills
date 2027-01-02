@@ -988,9 +988,9 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.34.2 and `openspec-next` 0.11.6 in
-`openspec-development` 1.34.2, and core skill 0.44.4 in
-`autonomous-orchestration` 1.34.4. The `delivery-operations` bundle is 1.72.0,
+Current source versions are delivery 1.34.3 and `openspec-next` 0.11.6 in
+`openspec-development` 1.34.3, and core skill 0.44.5 in
+`autonomous-orchestration` 1.34.5. The `delivery-operations` bundle is 1.72.0,
 Supervisor is 1.39.0, and wiki sync is 1.52.0. Herdr Core Drivers and rotated
 Supervisors use a directly rendered interactive agent and verified space
 routing on supported hosts. Claim-enabled wiki projects use

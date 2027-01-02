@@ -36,6 +36,7 @@ async function releaseSource(directory, source = root) {
   const unreleased = sections.find((section) => section.startsWith("Unreleased\n"));
   const pagination = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1211)"));
   assert.match(pagination ?? "", /1\.42\.3[\s\S]*1\.56\.2/u);
+  const recovery = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1330)"));
   const fleet = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1228)"));
   assert.match(fleet ?? "", /1\.42\.4[\s\S]*1\.56\.4/u);
   const roles = unreleased?.split("\n\n").find(paragraph => paragraph.includes("(#1235)"));
@@ -62,7 +63,7 @@ async function releaseSource(directory, source = root) {
   assert.match(acl ?? "", /1\.35\.0.*1\.45\.0.*1\.62\.0/u);
   assert.match(context ?? "", /1\.44\.0.*1\.60\.0/u);
   // Exercise the future tagged release without changing the source changelog.
-  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${controls}\n\n${pitfalls}\n\n${stall}\n\n${handover}\n\n${dual}\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
+  await appendFile(file, `\n## ${tag}\n\n### Features\n\n${controls}\n\n${pitfalls}\n\n${stall}\n\n${handover}\n\n${dual}\n\n${acl}\n\n${context}\n\n${roles}\n\n### Fixes\n\n${recovery}\n\n${fleet}\n\n${pagination}\n\n### Documentation\n\n### Operations and governance\n`);
   return directory;
 }
 
@@ -74,6 +75,7 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   const { catalog } = await buildDistribution({ root, output });
   const first = await buildReleaseNotes(config);
   assert.equal(first, await buildReleaseNotes(config));
+  assert.match(first, /assess-control.*1\.34\.3.*1\.34\.3.*0\.44\.5.*1\.34\.5.*#1330/);
   assert.match(first, /Pause and resume.*1\.52\.0.*1\.71\.0/u);
   assert.match(first, /candidate headroom.*1\.50\.0.*1\.69\.0/u);
   assert.match(first, /stalled Herdr Core and Orca Supervisors.*1\.37\.0.*1\.68\.0/u);
@@ -83,10 +85,10 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| release-train-supervisor \| 1\.39\.0 \| 50 \|/);
   assert.match(first, /\| delivery-operations \| 1\.72\.0 \| 2 \|/);
   assert.match(first, /\| wiki-delivery-sync \| 1\.52\.0 \| 59 \|/);
-  assert.match(first, /\| openspec-delivery \| 1\.34\.2 \| 53 \|/);
-  assert.match(first, /\| openspec-development \| 1\.34\.2 \| 4 \|/);
-  assert.match(first, /\| autonomous-implementation-review \| 0\.44\.4 \| 47 \|/);
-  assert.match(first, /\| autonomous-orchestration \| 1\.34\.4 \| 1 \|/);
+  assert.match(first, /\| openspec-delivery \| 1\.34\.3 \| 53 \|/);
+  assert.match(first, /\| openspec-development \| 1\.34\.3 \| 4 \|/);
+  assert.match(first, /\| autonomous-implementation-review \| 0\.44\.5 \| 47 \|/);
+  assert.match(first, /\| autonomous-orchestration \| 1\.34\.5 \| 1 \|/);
   for (const expectation of ["### Documentation",
     "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.52.0/install.sh",
     'DELIVERY_WIKI_VERSION = "v1.52.0"', "@grewety/delivery-wiki@1.52.0 init",

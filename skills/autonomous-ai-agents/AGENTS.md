@@ -20,7 +20,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 - Limit Linux probe grace to successful help and version exits.
 
-- At review, check phase limits, candidate and packet bindings against the private recovery journal. Keep `operator-recovery.mjs` byte-identical with delivery.
+- Check phase limits, candidate and packet bindings in the private recovery journal, including `assess-control`. Keep `operator-recovery.mjs` byte-identical with delivery.
 
 - For charter amendments, follow [portable replay and package pinning](autonomous-implementation-review/references/worker-handoff.md#one-authorized-successor).
 

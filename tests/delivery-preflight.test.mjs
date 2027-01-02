@@ -1045,6 +1045,14 @@ test('recovery CLI prints the same read-only projection in text and JSON', t => 
   assert.equal(result.authorized, false);
   assert.equal(run().trim(), result.report);
   assert.match(result.report, /4 \+ 2 = 6/);
+  held.usage.packets = 19;
+  held.held.packets = 1;
+  held.pending = 'control';
+  writeFileSync(file, JSON.stringify({ held, additions: { rounds: 2 } }));
+  const pending = JSON.parse(run('--json'));
+  assert.equal(pending.counters.packets.remaining, 0);
+  assert.ok(pending.blockers.includes('packets'));
+  assert.ok(pending.blockers.includes('assessment settlement pending'));
   assert.deepEqual(readdirSync(root), ['query.json']);
 });
 

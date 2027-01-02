@@ -598,6 +598,8 @@ test("current installation guidance matches package versions and preserves hando
   const marketplace = JSON.parse(await readFile(new URL(".claude-plugin/marketplace.json", root), "utf8"));
   const version = async (relative) => (await readFile(new URL(relative, root), "utf8")).match(/^version: (.+)$/m)[1];
   const protocol = await readFile(new URL("skills/software-development/openspec-delivery/references/operator-recovery.md", root), "utf8");
+  const runbook = await readFile(new URL("docs/openspec-operator-runbook.md", root), "utf8");
+  assert.match(runbook, /assess-control[\s\S]*before inspection[\s\S]*ordinary `assess`[\s\S]*actual\.packets === 0/);
   assert.match(protocol, /initial dispatch[\s\S]*without a `cycles` grant[\s\S]*first implementation candidate[\s\S]*every writer/);
   const delivery = await version("skills/software-development/openspec-delivery/SKILL.md");
   for (const guide of ["claude-installation", "openspec-installation"]) {

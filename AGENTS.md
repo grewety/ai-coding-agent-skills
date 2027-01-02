@@ -32,7 +32,7 @@ Isolate fixtures and AgY homes. Keep duration parity, behavioral, security and a
 
 - Read parent and child AGENTS.md before edits. Update contracts and child indexes for lasting ownership or workflow changes.
 - Per [CONTRIBUTING.md](CONTRIBUTING.md#documentation-and-distribution-ownership), sync README and affected installation and SDLC guides. Block stale or conflicting guidance. Rerun checks.
-- Use [marketplace](.claude-plugin/marketplace.json) bundle versions, canonical `SKILL.md` frontmatter skill versions and [repository limits](scripts/limits.json) for headroom. Keep shared helpers byte-identical. Indent skill scripts with two spaces.
+- Use [marketplace](.claude-plugin/marketplace.json) bundle pins, `SKILL.md` frontmatter versions and [limits](scripts/limits.json) for headroom. Keep shared helpers byte-identical. Use two-space skill script indents.
 - Follow [portable publication](CONTRIBUTING.md#portable-package-publication). Bump affected plugins, isolate bundles and ship complete canonical packages with synthetic examples. Project policy outranks skills.
 - Document current design. Git retains history.
 
@@ -66,7 +66,7 @@ Read the [OpenSpec workflow](docs/openspec-workflow.md#repository-planning-and-a
 - Bind one verified proposal-time `github_issue` before approval per [identity metadata](docs/openspec-metadata.md). Offline drafts stay pending. Keep full names, frozen plans and post-merge receipts.
 - Preserve optional annotated diff replay and legacy review evidence.
 - Follow [Direct-CLI review](docs/claude-reviewer.md). Test Linux mounts and key-free offline Claude failover replay. `review-dispatch.mjs` advises only. Supervisor owns `scripts/run-readonly-review.mjs --host-auth` for authorized read-only Claude host OAuth. `review-candidate.mjs` in `budget.mode: "tokens"` requires the exact `tokenQualification` runtime digest.
-- Follow [review policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), the [runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [retention rules](docs/openspec-operator-runbook.md#records-and-scratch-retention). Read `policy-context` limits. Verify exact evidence before advancing, including recovery writers. Hold unverified usage.
+- Follow [review policy](docs/openspec-review-configuration.md#repository-review-and-spend-policy), the [runbook](docs/openspec-operator-runbook.md#repository-custody-and-closeout) and [retention rules](docs/openspec-operator-runbook.md#records-and-scratch-retention). Read `policy-context` limits. Verify exact evidence and recovery writers before advancing. Hold unverified usage, including `assess-control`.
 
 ## Work Guidance
 

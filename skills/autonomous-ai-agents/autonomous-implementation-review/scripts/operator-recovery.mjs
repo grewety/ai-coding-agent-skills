@@ -202,6 +202,11 @@ function settle(state, held, entry) {
     "Missing exact assessment reservation");
   const { assessment, actual } = entry;
   accountingFields(actual, resources);
+  if (state.assessor.kind === "assess-control") {
+    requireEvidence(actual.packets === 0, "Control settlement requires zero execution packets");
+  }
+  requireEvidence(assessment && digest(assessment.evidence) && !state.reports.includes(assessment.evidence) &&
+    actual.changeTokens >= actual.runTokens, "Missing or reused assessment evidence");
   const remaining = Object.fromEntries(resources.map(name => {
     const reserved = held.projection[name];
     requireEvidence(Object.hasOwn(actual, name) && actual[name] <= reserved, "Unverified assessment settlement");
@@ -212,8 +217,6 @@ function settle(state, held, entry) {
     .map(name => [name, sum(state.usage[name], actual[name])]));
   state.held = { ...state.held, ...remaining };
   state.usage = { ...state.usage, ...charges };
-  requireEvidence(assessment && digest(assessment.evidence) && !state.reports.includes(assessment.evidence) &&
-    actual.changeTokens >= actual.runTokens, "Missing or reused assessment evidence");
   state.reports.push(assessment.evidence);
   state.pending = null;
   state.assessment = recoveryDigest(assessment);
@@ -313,7 +316,7 @@ function transition(state, held, policy, key, event) {
   requireEvidence(!(envelope.kind && envelope.grant), "Ambiguous recovery event");
   const kind = envelope.kind ?? envelope.grant?.kind;
   requireEvidence(!state.integration || kind === "advance" && envelope.grant.nextPhase === "finish" ||
-    state.phase === "finish" && ["settle", "assess", "cycles"].includes(kind),
+    state.phase === "finish" && ["settle", "assess", "assess-control", "cycles"].includes(kind),
   "Recovery is sealed at integration");
   if (["repair", "close"].includes(envelope.kind)) {
     requireEvidence(envelope.previous === state.head && !state.pending &&
@@ -350,7 +353,11 @@ function transition(state, held, policy, key, event) {
         [grant.evidence, grant.checkpoint, grant.remote].every(digest) && text(grant.finishReference),
       "Missing exact source closure or integrated finish evidence");
       state.integration = grant;
-    } else if (grant.kind === "assess") {
+    } else if (grant.kind === "assess" || grant.kind === "assess-control") {
+      if (grant.kind === "assess-control") {
+        requireEvidence(!["actions", "additions", "disposition"].some(field => Object.hasOwn(grant, field)),
+          "Unexpected authority on control assessment");
+      }
       const route = grant.route;
       requireEvidence(route.qualified === true && route.readOnly === true && text(route.family) &&
         route.family !== held.authorFamily && !state.implementerFamilies.has(route.family) &&

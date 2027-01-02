@@ -51,6 +51,8 @@
 
 ### Fixes
 
+- Preserve review packet capacity for signed `assess-control` inspections with verified zero execution packets in `openspec-delivery` 1.34.3 (`openspec-development` 1.34.3) and `autonomous-implementation-review` 0.44.5 (`autonomous-orchestration` 1.34.5) (#1330).
+
 - Preserve ordinary correction capacity after a planning handoff and bind the first implementation candidate and its writers in `openspec-delivery` 1.34.1 (`openspec-development` 1.34.1) and `autonomous-implementation-review` 0.44.2 (`autonomous-orchestration` 1.34.2) (#1308).
 
 - Allow transient WSL2 helpers up to 250 ms to settle after successful reviewer help and version probes in `autonomous-implementation-review` 0.44.1 (`autonomous-orchestration` 1.34.1). Persistent descendants still block preparation (#1305).
