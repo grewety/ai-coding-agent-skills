@@ -16,6 +16,8 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 ## Local Contracts
 
+- For large test edits, scan both full sources and retain every hunk.
+
 - Limit Linux probe grace to successful help and version exits.
 
 - At review, check phase limits, candidate and packet bindings against the private recovery journal. Keep `operator-recovery.mjs` byte-identical with delivery.

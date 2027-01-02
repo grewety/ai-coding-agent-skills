@@ -12,6 +12,11 @@ import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tag = "v1.52.0";
 
+test("large test review release names the reviewer and bundle versions", async () => {
+  const notes = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
+  assert.match(notes, /every changed hunk.*autonomous-implementation-review. 0\.44\.4.*autonomous-orchestration. 1\.34\.4.*#1322/);
+});
+
 test("Wave-Train tick release records both package versions", async () => {
   const notes = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
   assert.match(notes, /tick --once.*release-train-supervisor. 1\.34\.0 .*delivery-operations. 1\.61\.0.*#1244/);
@@ -78,8 +83,8 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /\| wiki-delivery-sync \| 1\.52\.0 \| 59 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.34\.2 \| 53 \|/);
   assert.match(first, /\| openspec-development \| 1\.34\.2 \| 4 \|/);
-  assert.match(first, /\| autonomous-implementation-review \| 0\.44\.3 \| 47 \|/);
-  assert.match(first, /\| autonomous-orchestration \| 1\.34\.3 \| 1 \|/);
+  assert.match(first, /\| autonomous-implementation-review \| 0\.44\.4 \| 47 \|/);
+  assert.match(first, /\| autonomous-orchestration \| 1\.34\.4 \| 1 \|/);
   for (const expectation of ["### Documentation",
     "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.52.0/install.sh",
     'DELIVERY_WIKI_VERSION = "v1.52.0"', "@grewety/delivery-wiki@1.52.0 init",

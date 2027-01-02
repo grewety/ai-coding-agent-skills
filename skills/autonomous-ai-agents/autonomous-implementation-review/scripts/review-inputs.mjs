@@ -13,6 +13,7 @@ import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, rea
 import { fixInputValidators, createCandidatePlanExporter, deduplicateAttachments, packetize } from "./orchestration-core.mjs";
 import { amendmentRepair, createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
 import { localFixInputs, bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
+  testContextEntries, testContextNotices,
   parseReviewDiff, parseReviewTree, parseWorktreeRoots, reviewDiffFilters } from "./run-implementer.mjs";
 
 export { bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
@@ -111,7 +112,7 @@ function simpleRoot(workspace) {
   } catch { return null; }
 }
 
-function reviewBlobs(workspace, entries, limit = fileLimit) {
+function reviewBlobs(workspace, entries, limit = fileLimit, eligible = new Set()) {
   const { identity, simple, format } = reviewGitRoots()?.get(workspace) ?? gitRoot(workspace);
   const witness = () => {
     const current = simple ? simpleRoot(workspace) : gitRoot(workspace, false).identity;
@@ -123,13 +124,18 @@ function reviewBlobs(workspace, entries, limit = fileLimit) {
   const found = new Map();
   let remaining = totalLimit;
   for (const entry of entries) {
-    if (!regular(entry) || found.has(entry.oid)) continue;
+    if (!regular(entry)) continue;
+    const bound = eligible.has(entry) ? totalLimit : limit;
+    if (found.has(entry.oid)) {
+      need(found.get(entry.oid).length <= bound, "Whole-file export limit exceeded");
+      continue;
+    }
     const bytes = snapshotGitBytes(key(entry.oid));
     if (bytes) {
-      need(bytes.length <= limit, "Whole-file export limit exceeded");
+      need(bytes.length <= bound, "Whole-file export limit exceeded");
       found.set(entry.oid, bytes);
       remaining -= bytes.length;
-    } else requests.set(entry.oid, limit);
+    } else requests.set(entry.oid, Math.min(requests.get(entry.oid) ?? bound, bound));
   }
   for (const [oid, bytes] of readReviewBlobBatch(requests, format,
     (option, input, limit) => runGit(workspace, ["cat-file", option], input, limit), witness, remaining)) {
@@ -742,7 +748,8 @@ async function buildReviewExport(request) {
     const sourceEntry = (name) => (name.startsWith("base/") ? oldTree : newTree).get(exportPath(name));
     const needed = [...(standalone ? [] : Object.keys(inputs).map(name => frozenTree.get(name))),
       ...changedPaths.map(sourceEntry), ...impacted.map(name => newTree.get(name))];
-    const inventory = reviewBlobs(workspace, needed);
+    const eligible = testContextEntries(entries, oldTree, newTree, s);
+    const inventory = reviewBlobs(workspace, needed, fileLimit, eligible);
     if (policy?.intentAdr) verifyAdrInventory(layout, [...frozenTree.keys()], name => {
       const entry = frozenTree.get(name);
       return utf8(blob(workspace, entry, name, inventory.has(entry?.oid) ? inventory : undefined));
@@ -755,7 +762,10 @@ async function buildReviewExport(request) {
       const parents = gitText(workspace, "rev-list", "--parents", "-n", "1", target).trim().split(" ");
       localFixInputs(request, oldTree, newTree, entries, diff, files, parents, { fixPaths, fixPostimages, text });
     }
-    for (const name of changedPaths) remember(name, blob(workspace, sourceEntry(name), exportPath(name), inventory));
+    const notices = testContextNotices({ entries, diff, eligible, needed, inventory, sourceEntry, totalLimit, annotateSection });
+    for (const name of changedPaths) {
+      remember(name, notices.get(name) ?? blob(workspace, sourceEntry(name), exportPath(name), inventory));
+    }
     for (const name of impacted) {
       need(exportable(name, change), "Excluded PR-fix impacted path");
       addCommon("target/" + name, blob(workspace, newTree.get(name), name, inventory));

@@ -1725,6 +1725,13 @@ test("Claude failover guides describe qualification, exposure and recovery", asy
   assert.match(await guide("openspec-operator-runbook"), /failover-anchor-[\s\S]*failoverCommitment/);
 });
 
+test("large test review guidance preserves whole-file exclusions", async () => {
+  for (const file of ["README.md", "skills/autonomous-ai-agents/autonomous-implementation-review/SKILL.md"]) {
+    const source = await readFile(new URL("../" + file, import.meta.url), "utf8");
+    assert.match(source, /top-level `tests\/\*\.mjs`.*128 KiB.*source notices.*targeted fixes, impacted files, attachments and plans/i);
+  }
+});
+
 test("the integrated charter amendment marker pins the portable verifier scripts", async () => {
   const { amendmentPolicy } = await import("../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs");
   const source = await readFile(new URL("../AGENTS.md", import.meta.url), "utf8");

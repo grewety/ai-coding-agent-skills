@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { privatePath } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-configuration.mjs";
 import path from "node:path";
 import { makePrivateTempDir } from "./helpers/private-temp.mjs";
-import { hash, jsonBytes, buildExport, prepareExport, checkExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
+import { changedEntries, planFiles, tree, hash, jsonBytes, buildExport, prepareExport, checkExport } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-inputs.mjs";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -26,7 +26,7 @@ import { convergencePacket, startConvergenceReview } from "../skills/autonomous-
 import { autoDetachedWorkspace, deduplicateAttachments } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-preflight.mjs";
 import { ledgerIdentity, reviewSpendScope, writeReviewAdmission } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/review-spend.mjs";
 import { reviewBudget } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/low-touch-policy.mjs";
-import { prepareFixture, replayFixture } from "./review-direct-cli-fixture.mjs";
+import { prepareFixture, replayFixture, runFixture } from "./review-direct-cli-fixture.mjs";
 import { directFixture } from "./review-direct-fixture.mjs";
 import { resolveInstalledExecutable } from "../skills/autonomous-ai-agents/autonomous-implementation-review/scripts/agent-discovery.mjs";
 import { superviseReview, supervisorScriptPath, supervisorExecutablePath, supervisorWorkingDirectory }
@@ -55,6 +55,175 @@ test("local fix declarations bind direct ancestry, patch and postimages", () => 
   assert.deepEqual(verify("parent", declaration), declaration);
   assert.throws(() => verify("other", declaration), /direct child/);
   assert.throws(() => verify("parent", { ...declaration, postimages: {} }), /postimages/);
+});
+
+const largeTests = ["tests/delivery-operations-wave-train.mjs", "tests/delivery-operations.test.mjs"];
+
+function testSource(size, label) {
+  const edges = ["// first old " + label + "\n", "// last old " + label + "\n"];
+  const remaining = size - edges.join("").length;
+  return edges[0] + " ".repeat(remaining % 11) + "// padding\n".repeat(Math.floor(remaining / 11)) + edges[1];
+}
+
+async function modifiedTests(t, sizes = [169404, 164461], customize = () => {}, mode) {
+  const f = await directFixture(t, "ok", { incremental: true });
+  const { request, git, workspace } = f;
+  const paths = largeTests.slice(0, sizes.length);
+  const before = sizes.map(testSource);
+  const after = before.map(body => body.replaceAll("old", "new"));
+  customize(before, after);
+  git("checkout", "--detach", request.snapshot.plan);
+  await mkdir(path.join(workspace, "tests"), { recursive: true });
+  async function commit(bodies) {
+    for (const [i, name] of paths.entries()) await writeFile(path.join(workspace, name), bodies[i]);
+    git("add", "--", ...paths);
+    if (mode && bodies === after) {
+      const oid = git("rev-parse", ":" + paths[0]).trim();
+      git("update-index", "--cacheinfo", mode, oid, paths[0]);
+    }
+    if (bodies === before) git("commit", "--amend", "--no-edit");
+    else git("commit", "-m", "Modify test inputs");
+    return git("rev-parse", "HEAD").trim();
+  }
+  const plan = await commit(before);
+  const target = await commit(after);
+  const { diff } = changedEntries(workspace, plan, target, tree(workspace, plan), tree(workspace, target),
+    request.worker.identity.change);
+  request.worker.scope = paths;
+  Object.assign(request.worker.identity, { plan, candidate: target });
+  Object.assign(request.snapshot, { base: plan, plan, target, diffSha256: hash(diff) });
+  request.snapshot.gates[0].commit = target;
+  return { f, before, after, diff };
+}
+
+test("large modified tests retain every hunk through sealed CLI preparation and replay", async t => {
+  const { f, before, after, diff } = await modifiedTests(t);
+  const bytes = jsonBytes(f.request);
+  f.expect.requestSha256 = hash(bytes);
+  await writeFile(f.file("request.json"), bytes);
+  await writeFile(f.file("expect.json"), jsonBytes(f.expect));
+  const admissionPath = f.file("admission.json");
+  const admission = JSON.parse(await readFile(admissionPath));
+  admission.phaseGrant.requestSha256 = f.expect.requestSha256;
+  await writeFile(admissionPath, jsonBytes(admission));
+  await prepareFixture(f);
+  const files = path.join(f.file("export"), "files");
+  for (const [i, name] of largeTests.entries()) {
+    for (const [side, body] of [["base", before[i]], ["target", after[i]]]) {
+      const notice = await readFile(path.join(files, side, name), "utf8");
+      for (const value of [name, String(Buffer.byteLength(body)), hash(body), "omitted", ".patch"]) {
+        assert.ok(notice.includes(value), value);
+      }
+      assert.ok(!notice.includes("padding"));
+    }
+  }
+  assert.equal(await readFile(path.join(files, "diff/packet-1.patch"), "utf8"), diff);
+  assert.equal(diff.match(/^@@ /gm).length, 4);
+  const { verified } = await replayFixture(f, "complete");
+  assert.equal(verified.result.verdict, "no_findings");
+  assert.equal(verified.coverage, "whole-file");
+});
+
+test("large modified tests preserve split annotated hunks and reject changed seals", async t => {
+  const { f, after } = await modifiedTests(t, [131072, 131073]);
+  const { request } = f;
+  request.diffProtocol = "annotated-diff-v1";
+  request.limits.diffBytes = 560;
+  const { files, manifest } = await buildExport(request);
+  assert.equal(files.get("target/" + largeTests[0]).toString(), after[0]);
+  assert.ok(files.get("target/" + largeTests[1]).toString().includes(hash(after[1])));
+  const patches = manifest.packets.map(packet => {
+    const patch = files.get(packet.paths.find(name => name.endsWith(".patch")));
+    assert.equal(hash(patch), packet.grounding.patchSha256);
+    return patch.toString();
+  });
+  assert.equal(patches.length, 4);
+  for (const [i, patch] of patches.entries()) {
+    const label = (i % 2 ? "last" : "first") + " ";
+    assert.ok(patch.includes("-// " + label + "old " + Math.floor(i / 2)), patch);
+    assert.ok(patch.includes("+// " + label + "new " + Math.floor(i / 2)));
+  }
+  const directory = f.file("export");
+  const expected = await prepareExport(directory, request, null);
+  assert.deepEqual((await checkExport(directory, expected, request)).manifest, manifest);
+  const notice = path.join(directory, "files", "target", largeTests[1]);
+  await fsPromises.chmod(notice, 0o600);
+  await writeFile(notice, "changed");
+  await fsPromises.chmod(notice, 0o400);
+  await assert.rejects(checkExport(directory, expected, request), /Changed export bytes/);
+  request.limits.diffBytes = 256;
+  await assert.rejects(buildExport(request), /hunk exceeds packet limit/);
+});
+
+test("large modified tests reject unsafe unchanged lines and excess source bytes", async t => {
+  for (const content of ["\0", "token=" + "a".repeat(20)]) {
+    const { f } = await modifiedTests(t, [169404], (before, after) => {
+      for (const side of [before, after]) side[0] = side[0].slice(0, 80000) + content + side[0].slice(80000);
+    });
+    await assert.rejects(buildExport(f.request), /Suspect export content/);
+  }
+  const { f } = await modifiedTests(t, [4 * 1024 * 1024]);
+  await assert.rejects(buildExport(f.request), /Export byte or file limit exceeded/);
+});
+
+test("large modified tests reject symlinks, mode changes and unsafe preimages", async t => {
+  for (const mode of ["120000", "100755"]) {
+    const { f } = await modifiedTests(t, [169404], undefined, mode);
+    await assert.rejects(buildExport(f.request), /Whole-file export limit exceeded|Expected regular Git export file/);
+  }
+  const { f } = await modifiedTests(t, [169404], before => {
+    before[0] = before[0].replace("first old", "first old\0");
+  });
+  await assert.rejects(buildExport(f.request), /Suspect export content/);
+});
+
+test("large modified tests retain limits for plans, attachments, fixes and impacted files", async t => {
+  const { f, after } = await modifiedTests(t, [131073]);
+  const { request, workspace } = f;
+  const name = largeTests[0];
+  const attachment = structuredClone(request);
+  attachment.attachments[name] = hash(after[0]);
+  await assert.rejects(buildExport(attachment), /Unsafe or oversized artifact/);
+  const plan = structuredClone(request);
+  const proposal = Object.keys(plan.worker.identity.inputs).find(file => file.endsWith("/proposal.md"));
+  const planTree = tree(workspace, request.snapshot.plan);
+  planTree.set(proposal, planTree.get(name));
+  assert.throws(() => planFiles(plan.worker, planTree, true, undefined, true), /Whole-file export limit exceeded/);
+  const fix = structuredClone(request);
+  fix.reviewProtocol = "incremental-v1";
+  fix.snapshot.localFix = { declaration: "gate.txt", parent: fix.snapshot.base, impacted: [],
+    parentDirectory: f.file("prior"), parentStatusSha256: hash("status"),
+    parentRequestPath: f.file("prior-request"), parentRequestSha256: hash("request"),
+    parentExport: f.file("prior-export"), parentExportSha256: hash("export") };
+  await assert.rejects(buildExport(fix), /Whole-file export limit exceeded/);
+
+  // An unchanged impacted file must fail independently of the size of the edited file.
+  const base = request.snapshot.target;
+  await writeFile(path.join(workspace, "fix.json"), "{}");
+  request.attachments["fix.json"] = hash("{}");
+  for (const changed of ["small.txt", name]) {
+    await writeFile(path.join(workspace, changed), changed === name ? after[0] + "// edit\n" : "small\n");
+    f.git("add", "--", changed);
+    f.git("commit", "-m", "Targeted edit", "--", changed);
+    const target = f.git("rev-parse", "HEAD").trim();
+    const { diff } = changedEntries(workspace, base, target, tree(workspace, base), tree(workspace, target),
+      request.worker.identity.change);
+    request.worker.identity.candidate = target;
+    request.worker.scope = [name, "small.txt"];
+    Object.assign(request.snapshot, { base, target, diffSha256: hash(diff),
+      prFix: { declaration: "fix.json", source: "gate.txt", impacted: changed === name ? [] : [name] } });
+    request.snapshot.gates[0].commit = target;
+    await assert.rejects(buildExport(request), /Whole-file export limit exceeded/);
+  }
+});
+
+test("large modified tests charge repeated source blobs against the aggregate limit", async t => {
+  const size = 2200000;
+  const { f } = await modifiedTests(t, [size, size], (before, after) => {
+    before[1] = before[0];
+    after[1] = after[0];
+  });
+  await assert.rejects(buildExport(f.request), /Export byte or file limit exceeded/);
 });
 
 test("review schema exports preserve parser identity and reject unsafe inventory", () => {

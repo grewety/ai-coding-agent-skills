@@ -72,13 +72,70 @@ export const within = (root, name) => {
 export const separate = (a, b) => !within(a, b) && !within(b, a);
 
 export function scanExport(name, bytes) {
+  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
+  scanSource(name, bytes);
+}
+
+function scanSource(name, bytes) {
   need(relative(name) && !/(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.aws$|\.ssh$|\.claude$|(?:credentials|secrets)(?:\.|$)|id_(?:rsa|ed25519))/i.test(name),
     "Suspect export path");
-  need(bytes.length <= fileLimit, "Whole-file export limit exceeded");
   const source = utf8(bytes);
   need(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(source) &&
     !/-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[\w-]{12,}|gh[pousr]_[\w]{16,}|AKIA[A-Z0-9]{16}|(?:password|secret|api[_-]?key|token)\s*[:=]\s*["']?[A-Za-z0-9_+/=-]{16,}/i.test(source),
     "Suspect export content");
+}
+
+// Only these exact tree entries can use a larger source read. Sealed files stay bounded.
+export function testContextEntries(entries, oldTree, newTree, snapshot) {
+  const eligible = new Set();
+  if (snapshot.prFix || snapshot.localFix) return eligible;
+  for (const { status, before, after } of entries) {
+    if (status !== "M" || before !== after || !/^tests\/[^/]+\.mjs$/.test(after)) continue;
+    const base = oldTree.get(before);
+    const target = newTree.get(after);
+    if (["100644", "100755"].includes(base?.mode) && base.mode === target?.mode && base.oid !== target.oid) {
+      eligible.add(base);
+      eligible.add(target);
+    }
+  }
+  return eligible;
+}
+
+function testContextNotice(name, bytes) {
+  scanSource(name, bytes);
+  return Buffer.from([
+    "Partial source context: " + name,
+    "Source bytes: " + bytes.length,
+    "SHA-256: " + hash(bytes),
+    "Unchanged content outside diff hunks omitted. Read the assigned diff/packet-*.patch for changes.",
+    "",
+  ].join("\n"));
+}
+
+export function testContextNotices({ entries, diff, eligible, needed, inventory, sourceEntry, totalLimit, annotateSection }) {
+  const notices = new Map();
+  if (![...eligible].some(entry => inventory.get(entry.oid).length > fileLimit)) return notices;
+
+  // The Git batch deduplicates object IDs. Charge every path before scanning repeated sources.
+  let remaining = totalLimit;
+  for (const source of needed) {
+    remaining -= inventory.get(source?.oid)?.length ?? 0;
+    need(remaining >= 0, "Export byte or file limit exceeded");
+  }
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  for (const [index, entry] of entries.entries()) {
+    const target = sourceEntry("target/" + entry.after);
+    if (!eligible.has(target) || inventory.get(target.oid).length <= fileLimit) continue;
+    const section = sections[index];
+    need(section?.startsWith(`diff --git a/${entry.before} b/${entry.after}\n`) && /^@@ /m.test(section),
+      "Missing oversized test diff hunk");
+    annotateSection(section, entry);
+    for (const name of entry.paths) {
+      const bytes = inventory.get(sourceEntry(name).oid);
+      if (bytes.length > fileLimit) notices.set(name, testContextNotice(exportPath(name), bytes));
+    }
+  }
+  return notices;
 }
 
 // Handoff paths and literal strings have different constraints from review exports.

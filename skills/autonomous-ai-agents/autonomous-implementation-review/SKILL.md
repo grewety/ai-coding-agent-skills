@@ -1,7 +1,7 @@
 ---
 name: autonomous-implementation-review
 description: Implement changes with an independent review loop.
-version: 0.44.3
+version: 0.44.4
 author: Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -25,11 +25,13 @@ One authorized change/group per worker. No GitHub writes.
 
 ## Portable core
 
-Use the [portable core and review rubric](references/worker-handoff.md) without Hermes or Herdr. It covers second opinions and recovery.
-Authorized advice via `scripts/review-dispatch.mjs` never seals candidates.
+Use the [review rubric, second opinions and recovery](references/worker-handoff.md) without Hermes or Herdr.
+`scripts/review-dispatch.mjs` advises only.
 Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Runtime and review
+
+For eligible top-level `tests/*.mjs` edits above 128 KiB, read source notices and all patches. Targeted fixes, impacted files, attachments and plans require whole files.
 
 Bind roles with `scripts/detect-agents.mjs` and `scripts/setup.mjs`.
 [Worker runtime](references/terminal-adapters.md#worker-runtime) and [Direct-CLI review](references/worker-handoff.md#direct-cli-candidate-and-approach-review)
@@ -59,15 +61,14 @@ The orchestrator alone decides continuation. The orchestrator does not edit work
 ## Preconditions and roles
 
 - Read contract, change, checkout, gates and authority. A planning-only request stops after proposal/spec/design/tasks.
-- Follow [session preconditions](references/worker-handoff.md#session-preconditions) for Driver ownership, independent read-only review, runtime pins and model keys. Sub-workers must not edit `tasks.md`.
+- Check [preconditions](references/worker-handoff.md#session-preconditions) for Driver ownership, independent read-only review, runtime pins and model keys. Sub-workers must not edit `tasks.md`.
 - Use a qualified terminal adapter per `references/terminal-adapters.md#openspec`.
 
 ## Goal and repository truth
 
-Under short-invocation policy, `/openspec-next` or `/openspec-delivery <name>`
-selects one approved group for bounded local setup and commits.
+Under short-invocation policy, `/openspec-next` or `/openspec-delivery <name>` selects one approved group for bounded local setup and commits.
 
-Example without authority
+Example only
 
 ```text
 /goal draft /openspec-delivery <name>
@@ -94,14 +95,14 @@ For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume
 `Iteration budget exhausted` stops the worker. It never self-continues or switches role.
 Only the Driver handles caps via delivery's `workerContinuationDecision`.
 Allow one continuation per native task in the existing checkout. A second cap stops. Never reset by splitting, relabeling or switching sessions.
-Keep identity, budget, review, native-input gates and legacy approvals under `references/worker-handoff.md`.
+Keep identity, budget, review, native-input gates and legacy approvals.
 
 ## Verification
 
-Preserve conflicting changes. Run targeted tests, the full suite and exact candidate review.
+Preserve conflicts. Run targeted and full tests plus exact candidate review.
 
 ## Next-step hints
 
-Only at a completed milestone, offer one advisory line with 1–2 skill names and why each fits. Skip Q&A, code reading and debugging.
+At a completed milestone, offer one advisory line naming 1–2 skills and why. Skip Q&A, code reading and debugging.
 Never auto-invoke a skill or infer Git, GitHub, spend or dispatch authority from a hint.
-- After a zero-finding verdict, suggest `git-commit-message` to preview a batch or `openspec-delivery` to check the finish or archive gate.
+- After a zero-finding verdict, suggest `git-commit-message` for preview or `openspec-delivery` for finish or archive checks.
