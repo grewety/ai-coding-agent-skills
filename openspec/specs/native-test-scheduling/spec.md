@@ -535,7 +535,8 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 #### Scenario: Calibrate Blacksmith shard estimates
 
 - **WHEN** placing Blacksmith win32/12 or darwin/2
-- **THEN** use all 95 measured spans per OS from run `52972684484`, attempt 1
+- **THEN** use all 95 measured spans per OS from run `52972684484`, attempt 1 for initial placement
+- **AND** refine live `darwin/2` placement with the 95 distinct file spans from run `53251720752`, attempt 2, keeping the original 47 and 48 file observations separate from historical medians and job wall times
 - **AND** fall back from absent or null spans to same-OS Blacksmith medians rounded up to 100 ms, then fixture estimates
 - **AND** for calibrated files on both layouts, `estimateShardFileDuration` returns those rounded medians independently of placement
 - **AND** preserve historical inventories, spans and replay digests for `52749950330` and `52834254255`
@@ -577,11 +578,19 @@ Each native matrix SHALL run each discovered `tests/*.test.mjs` once per OS usin
 
 - **WHEN** splitting current Blacksmith macOS files two ways
 - **THEN** separate both PR-fix lineage suites and both Direct-CLI review suites
+- **AND** keep `review-incremental.test.mjs` and `review-candidate.test.mjs` on opposite shards through placement and refinement
 - **AND** Protected Finish runs apart from Low-Touch Delivery, and Delivery Operations from its Supervisor suite
 - **AND** place pairs first, then others by estimated load
-- **AND** per shard, median-weight sum ≤ 255 s (max/min ≤ 1.005) and median-weight two-lane whole-file peak ≤ 125 s
+- **AND** per shard, median-weight sum ≤ 255 s (max/min ≤ 1.005 on the recorded 89-file replay) and median-weight two-lane whole-file peak ≤ 125 s
+- **AND** independently require max/min ≤ 1.005 for the live 95-file layout using per-shard sums of active spans from run `52972684484`
 - **AND** two-lane per-shard sum/peak ≤ 270/135 seconds in runs `48717129518`, `48716512369`, `48717735568`, and `48720658192`
 - **AND** two-lane per-shard sum/peak ≤ 277.3/139 seconds in run `48723594760`, whose spans force one shard to reach at least 277.238 seconds
+- **AND** replaying the fixed `53251720752` attempt 2 sample detects the original excessive peak and gap against observed test spans of 279 and 245 seconds
+- **AND** each original shard prediction differs from its corresponding observed span by at most 25 seconds. If either exceeds that bound or the replay misses either failure, reject the projection pending further evidence
+- **AND** on the revised layout the same concurrent replay projects a test peak below 248 seconds and a gap of at most 20 seconds, reserving 12 seconds per job for overhead
+- **AND** print both signed original residuals (predicted seconds minus 279 for shard 1 and minus 245 for shard 2) alongside the revised projection. The projected peak includes no allowance for the 25-second error bound
+- **AND** for hosted verification both `blacksmith-6vcpu-macos-latest` jobs (1/2 and 2/2) in the same standard `Verify skills` PR attempt pass within 260 seconds each with a test span gap of at most 20 seconds
+- **AND** compare test spans and overhead separately while counting all overhead in job walls. Defer acceptance if either job lacks complete non-empty steps, suffers a runner outage or cancellation, or has a documented unrelated load, setup, build or infrastructure anomaly
 
 #### Scenario: Credit the hosted performance target
 
