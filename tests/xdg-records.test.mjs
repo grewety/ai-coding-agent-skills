@@ -203,16 +203,16 @@ test("wiki records agree across private identities, canonical vaults and isolate
   for (const platform of ["linux", "win32", "darwin"]) {
     const windows = platform === "win32";
     const paths = windows ? path.win32 : path.posix;
-    const home = windows ? win("C:/Users/Alice") : fixture.home;
-    const context = { paths, platform, windows, home, absolute: v => Boolean(v && paths.isAbsolute(v)), get: () => undefined };
-    const resolve = (row, settings) => selfRecords(home, { type: "project" }, row ? [{ project_key: "wiki", ...row }] : [],
+    const targetHome = windows ? win("C:/Users/Alice") : platform === process.platform ? home : fixture.home;
+    const context = { paths, platform, windows, home: targetHome, absolute: v => Boolean(v && paths.isAbsolute(v)), get: () => undefined };
+    const resolve = (row, settings) => selfRecords(targetHome, { type: "project" }, row ? [{ project_key: "wiki", ...row }] : [],
       { vault_id: "alpha-01", ...settings }, context).root;
-    assert.equal(resolve(), paths.join(home, windows ? "AppData/Local" : ".local/state",
+    assert.equal(resolve(), paths.join(targetHome, windows ? "AppData/Local" : ".local/state",
       "openspec-delivery/wiki-998b4bc20326", windows ? "state" : ""));
-    const native = paths.join(home, "native");
-    assert.equal(resolve({ records_root: home, ["records_root_" + platform]: native }), native);
-    assert.equal(resolve(null, { wiki_records_root: home, ["wiki_records_root_" + platform]: native }), native);
-    assert.equal(resolve({ records_root: home }, { wiki_records_root: native }), home);
+    const native = paths.join(targetHome, "native");
+    assert.equal(resolve({ records_root: targetHome, ["records_root_" + platform]: native }), native);
+    assert.equal(resolve(null, { wiki_records_root: targetHome, ["wiki_records_root_" + platform]: native }), native);
+    assert.equal(resolve({ records_root: targetHome }, { wiki_records_root: native }), targetHome);
     assert.throws(() => resolve({ records_root: home, ["records_root_" + platform]: "" }));
     assert.throws(() => resolve({ [windows ? "records_root_linux" : "records_root_win32"]: native }, { wiki_records_root: home }));
   }
