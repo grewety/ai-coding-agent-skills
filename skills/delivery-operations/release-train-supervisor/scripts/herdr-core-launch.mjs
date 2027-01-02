@@ -519,7 +519,7 @@ function binding(batch, slot, workspace, attempt, address, startup) {
   verifyCoreSpace(live, batch.placement);
   const identity = terminalBinding(live, { attempt, name: slot.change_id, coreId: batch.core, workspace }, identify);
   const current = { ...identity, id: live.id, attempt, cwd: live.cwd, agent: slot.agent, space: batch.placement.space };
-  const ready = row.agent != null && liveRegularAgent(live, slot.agent, false);
+  const ready = row.agent != null && liveRegularAgent(live, slot.agent);
   if (startup) {
     startup.identity ??= current;
     need(equal(startup.identity, current), "Startup identity changed");

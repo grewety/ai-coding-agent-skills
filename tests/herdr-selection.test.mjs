@@ -328,6 +328,7 @@ test("Batch live checks reject shell foreground and changed directory identity a
       state: "live", labels: { attempt: request.attempt }, foreground: { name: "codex" } };
     assert.equal(terminalBinding(row, request, () => request.workspace).directoryId, "1:2");
     assert.equal(liveRegularAgent(row, "codex"), true);
+    assert.equal(liveRegularAgent({ ...row, first_message: { sent: false } }, "codex"), false);
     for (const name of ["bash", "pwsh.exe", "cmd.exe"]) {
       assert.equal(liveRegularAgent({ ...row, foreground: { name }, argv: ["codex"] }, "codex"), false);
     }

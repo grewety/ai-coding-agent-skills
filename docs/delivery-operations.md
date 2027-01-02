@@ -10,7 +10,7 @@ runs a seven-question retrospective after every wave. See the
 
 ## Core wave dispatch
 
-For approved multi-slot Herdr Core launches use `herdr-core-launch.mjs --wave-launch <request.json> --dry-run --json`. Use `--batch-grant` for independently authorized live decisions. Follow [request and host qualification](../skills/delivery-operations/release-train-supervisor/references/herdr.md#core-wave-dispatch) before removing `--dry-run`. Reconcile held slots before recovery and verify one monitor per affected request in the same turn.
+For approved multi-slot Herdr Core launches use `node <supervisor-package>/scripts/herdr-core-launch.mjs --wave-launch <request.json> --dry-run --json`. Use `--batch-grant` for independently authorized live decisions. Follow [request and host qualification](../skills/delivery-operations/release-train-supervisor/references/herdr.md#core-wave-dispatch) before removing `--dry-run`. Reconcile held slots before recovery and verify one monitor per affected request in the same turn.
 
 ## Quiet Driver launches
 
