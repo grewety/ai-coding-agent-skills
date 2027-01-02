@@ -9,7 +9,8 @@ import { need, object as plain } from "./role-config.mjs";
 import { resolveInstalledExecutable } from "./agent-discovery.mjs";
 import { intentAdrAdopted, planningBudget, planningLayout, validatePlanningInputs, verifyAdrInventory } from "./planning-inventory.mjs";
 import { directReviewAdopted, readLowTouchPolicy, readReviewProofLevel, sha256Value as digest } from "./low-touch-policy.mjs";
-import { normalizeTasks, readClosed, safePath, validateRequest, writeClosed, readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
+import { checkExportHostPaths, normalizeTasks, readClosed, safePath, validateRequest, writeClosed,
+  readReviewBlobBatch, reviewGitRoots, snapshotGitBytes, withReviewGitSnapshot } from "./worker-handoff.mjs";
 import { fixInputValidators, createCandidatePlanExporter, deduplicateAttachments, packetize } from "./orchestration-core.mjs";
 import { amendmentRepair, createReviewValidation, fileLimit, maxPackets, scanExport, sha, totalLimit, planningPrefix, absolute, canonical, equal, fields, jsonBytes, relative, replyLimit, separate, text, utf8, uuid, within } from "./review-schemas.mjs";
 import { localFixInputs, bytesIn, cacheableGit, changedPathsBetween, exportable, exportPath, reviewManifest,
@@ -762,7 +763,10 @@ async function buildReviewExport(request) {
       const parents = gitText(workspace, "rev-list", "--parents", "-n", "1", target).trim().split(" ");
       localFixInputs(request, oldTree, newTree, entries, diff, files, parents, { fixPaths, fixPostimages, text });
     }
-    const notices = testContextNotices({ entries, diff, eligible, needed, inventory, sourceEntry, totalLimit, annotateSection });
+    const notices = testContextNotices({
+      entries, diff, eligible, needed, inventory, sourceEntry, totalLimit, annotateSection,
+      checkSourcePaths: files => checkExportHostPaths({ files }, [workspace, ...w.evidenceRoots]),
+    });
     for (const name of changedPaths) {
       remember(name, notices.get(name) ?? blob(workspace, sourceEntry(name), exportPath(name), inventory));
     }

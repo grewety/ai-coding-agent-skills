@@ -96,7 +96,7 @@ async function modifiedTests(t, sizes = [169404, 164461], customize = () => {}, 
   return { f, before, after, diff };
 }
 
-async function verifyTestEditReplay({ f, before, after, diff }) {
+async function bindTestEditRequest(f) {
   const bytes = jsonBytes(f.request);
   f.expect.requestSha256 = hash(bytes);
   await writeFile(f.file("request.json"), bytes);
@@ -105,6 +105,10 @@ async function verifyTestEditReplay({ f, before, after, diff }) {
   const admission = JSON.parse(await readFile(admissionPath));
   admission.phaseGrant.requestSha256 = f.expect.requestSha256;
   await writeFile(admissionPath, jsonBytes(admission));
+}
+
+async function verifyTestEditReplay({ f, before, after, diff }) {
+  await bindTestEditRequest(f);
   await prepareFixture(f);
   const files = path.join(f.file("export"), "files");
   for (const [i, name] of largeTests.entries()) {
@@ -185,6 +189,45 @@ test("large modified tests reject unsafe unchanged lines and excess source bytes
   }
   const { f } = await modifiedTests(t, [4 * 1024 * 1024]);
   await assert.rejects(buildExport(f.request), /Export byte or file limit exceeded/);
+});
+
+test("large modified tests reject unclassified host paths in changed hunks before CLI export", async t => {
+  const hostPath = ["", "home", "unclassified-user", "secret"].join("/");
+  for (const side of ["base", "target"]) {
+    const { f, diff } = await modifiedTests(t, [169404], (before, after) => {
+      const source = side === "base" ? before : after;
+      source[0] = source[0].replace("first", "first " + hostPath);
+    });
+    assert.ok(diff.includes(hostPath));
+    await bindTestEditRequest(f);
+    const result = await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+    assert.match(result.error ?? "", /Review export contains an unclassified host path/, side);
+    await assert.rejects(stat(f.file("export")), { code: "ENOENT" });
+  }
+});
+
+test("large modified tests reject unclassified host paths in omitted lines before CLI export", async t => {
+  const hostPath = ["", "private", "unclassified", "file"].join("/");
+  const { f, diff } = await modifiedTests(t, [169404], (before, after) => {
+    for (const source of [before, after]) {
+      source[0] = source[0].slice(0, 80000) + " " + hostPath + "\n" + source[0].slice(80000);
+    }
+  });
+  assert.ok(!diff.includes(hostPath));
+  await bindTestEditRequest(f);
+  const result = await runFixture(f, "--prepare", ...f.flags, ...f.hostFlags);
+  assert.match(result.error ?? "", /Review export contains an unclassified host path/);
+  await assert.rejects(stat(f.file("export")), { code: "ENOENT" });
+});
+
+test("large modified tests require full files for citation follow-ups before launch", async t => {
+  const { f } = await modifiedTests(t, [131073]);
+  f.request.snapshot.citationPrior = {
+    declaration: "gate.txt", directory: f.file("prior"), statusSha256: hash("status"),
+    request: f.file("prior-request"), requestSha256: hash("request"),
+    export: f.file("prior-export"), exportSha256: hash("export"),
+  };
+  await assert.rejects(buildExport(f.request), /Whole-file export limit exceeded/);
 });
 
 test("large modified tests reject symlinks, mode changes and unsafe preimages", async t => {

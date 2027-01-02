@@ -88,7 +88,7 @@ function scanSource(name, bytes) {
 // Only these exact tree entries can use a larger source read. Sealed files stay bounded.
 export function testContextEntries(entries, oldTree, newTree, snapshot) {
   const eligible = new Set();
-  if (snapshot.prFix || snapshot.localFix) return eligible;
+  if (snapshot.prFix || snapshot.localFix || snapshot.citationPrior) return eligible;
   for (const { status, before, after } of entries) {
     if (status !== "M" || before !== after || !/^tests\/[^/]+\.mjs$/.test(after)) continue;
     const base = oldTree.get(before);
@@ -113,7 +113,8 @@ function testContextNotice(name, bytes) {
   ].join("\n"));
 }
 
-export function testContextNotices({ entries, diff, eligible, needed, inventory, sourceEntry, totalLimit, annotateSection }) {
+export function testContextNotices({ entries, diff, eligible, needed, inventory, sourceEntry, totalLimit,
+  annotateSection, checkSourcePaths }) {
   const notices = new Map();
   if (![...eligible].some(entry => inventory.get(entry.oid).length > fileLimit)) return notices;
 
@@ -133,8 +134,10 @@ export function testContextNotices({ entries, diff, eligible, needed, inventory,
     need(section?.startsWith(`diff --git a/${entry.before} b/${entry.after}\n`) && /^@@ /m.test(section),
       "Missing oversized test diff hunk");
     annotateSection(section, entry);
-    for (const name of entry.paths) {
-      const bytes = inventory.get(sourceEntry(name).oid);
+    // The sealed notices omit source lines that the normal export preflight would inspect.
+    const sources = new Map(entry.paths.map(name => [name, inventory.get(sourceEntry(name).oid)]));
+    checkSourcePaths(sources);
+    for (const [name, bytes] of sources) {
       if (bytes.length > fileLimit) notices.set(name, testContextNotice(exportPath(name), bytes));
     }
   }
