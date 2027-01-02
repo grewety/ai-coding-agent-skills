@@ -108,6 +108,21 @@ test("wiki records agree across private identities, canonical vaults and isolate
     assert.equal(observe() ?? null, null);
   }
   bind(null);
+  await t.test("wiki dispatch requires ignored and untracked private settings in a Git vault", async t => {
+    const { gitIn } = await import("./delivery-operations-fixture.mjs");
+    const checkout = await scratch(t);
+    cpSync(vault, checkout, { recursive: true });
+    gitIn(checkout, "init", "-qb", "main");
+    const ignore = path.join(checkout, ".gitignore");
+    const verify = () => dispatch({ vault: checkout });
+    writeFileSync(ignore, "/_meta/local.md\n");
+    verify();
+    writeFileSync(ignore, "!/_meta/local.md\n");
+    assert.throws(verify, /Unverified private settings/);
+    gitIn(checkout, "add", "--", "_meta/local.md");
+    writeFileSync(ignore, "/_meta/local.md\n");
+    assert.throws(verify, /Unverified private settings/);
+  });
   const alias = path.join(home, "alias");
   symlinkSync(vault, alias, process.platform === "win32" ? "junction" : "dir");
   assert.deepEqual(wikiRecords(alias), wikiRecords(vault));

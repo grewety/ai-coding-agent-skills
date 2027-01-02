@@ -151,7 +151,13 @@ export function selfRecords(vault, profile, declarations, settings, context = na
     const roots = selected.map(value => recordsIdentity(value, paths));
     if (roots.some(value => value !== roots[0])) throw new Error("records-root-ambiguous");
     if (platform === process.platform) for (const value of selected) {
-      assertUnlinkedPath(value, paths, file => lstatSync(file, { throwIfNoEntry: false }) ?? { isSymbolicLink: () => false });
+      try {
+        assertUnlinkedPath(value, paths, file => lstatSync(file, { throwIfNoEntry: false }) ?? { isSymbolicLink: () => false });
+      } catch (error) {
+        // Fleet needs the collision identity even when this vault cannot read the store.
+        if (error.code === "WIKI_SYMLINK") Object.defineProperty(error, "canonicalRoot", { value: roots[0] });
+        throw error;
+      }
     }
     return { root: roots[0], legacy, provenance: "explicit" };
   }
@@ -201,22 +207,26 @@ export function fleetObservations() {
   };
   return {
     add(binding, alias, observe, collect) {
-      if (!validRecordsRoot(binding.root)) return collect();
+      const identity = binding.canonicalRoot ?? binding.root;
+      if (!validRecordsRoot(identity)) return collect();
       observe("records_root", () => {
-        const id = key(binding.root);
+        const id = key(identity);
         if (!groups.has(id)) groups.set(id, []);
-        groups.get(id).push({ alias, observe, collect });
+        groups.get(id).push({ alias, observe, collect, reason: binding.reason });
         if (binding.legacy) legacy.set(path.resolve(binding.legacy), { binding, observe });
       });
     },
     finish(diagnostics) {
       for (const group of groups.values()) {
         for (const entry of group) {
-          if (group.length === 1) entry.collect();
-          else entry.observe("records_root", () => {
-            throw new Error("records-root-shared");
+          if (group.length === 1 && !entry.reason) {
+            entry.collect();
+            continue;
+          }
+          entry.observe("records_root", () => {
+            throw new Error(entry.reason ?? "records-root-shared");
           });
-          if (group.length > 1) diagnostics.at(-1).peers = group.filter(peer => peer !== entry).map(peer => peer.alias);
+          if (!entry.reason) diagnostics.at(-1).peers = group.filter(peer => peer !== entry).map(peer => peer.alias);
         }
       }
       for (const [id, { binding, observe }] of legacy) {

@@ -766,8 +766,8 @@ function snapshot(vault, alias, now, diagnostics, observations) {
         const file = join(vault, "projects/wiki/PROJECT.md");
         const profile = probe(file, false, false, () => parseFrontmatter(decode(readBytes(file, 1024 * 1024))).data);
         binding = selfRecords(vault, profile, bindings, settings);
-      } catch {
-        binding = { provenance: "unknown", reason: "Unavailable wiki records binding" };
+      } catch (error) {
+        binding = { provenance: "unknown", reason: "Unavailable wiki records binding", canonicalRoot: error.canonicalRoot };
       }
     } else binding = fleetRecordsBinding(bindings, project);
     const observe = observer(diagnostics, vault, project, binding);

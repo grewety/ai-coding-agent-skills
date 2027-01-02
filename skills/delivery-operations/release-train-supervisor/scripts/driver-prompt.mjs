@@ -534,7 +534,12 @@ function wikiStores(options, state, config) {
       encoding: "utf8", timeout: 5000, windowsHide: true,
       env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
     });
-    need(!git(["ls-files", "--stage"]) && !git(["check-ignore", "--quiet"]), "Unverified private settings");
+    try {
+      need(!git(["ls-files", "--stage"]), "Unverified private settings");
+      git(["check-ignore", "--quiet"]);
+    } catch {
+      throw new Error("Unverified private settings");
+    }
   }
   const settings = present ? wikiHeader(local, true) : {};
   const row = settings.projects?.find(item => item.project_key === "wiki") ?? {};

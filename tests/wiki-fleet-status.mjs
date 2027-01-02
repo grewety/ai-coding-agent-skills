@@ -92,6 +92,18 @@ export async function testFleet(t) {
         assert.deepEqual([row.inbox.pending_notes, row.train, row.budget], [null, null, null]);
       }
     }
+    const linked = join(base, "linked-store");
+    fs.symlinkSync(shared, linked, "junction");
+    note(clones[1], "projects: " + JSON.stringify([{ project_key: "wiki", records_root: linked }]));
+    const mixed = inspect();
+    const diagnostic = (vault, reason) => mixed.diagnostics.find(d =>
+      d.vault === vault && d.field === "records_root" && d.reason === reason);
+    assert.ok(diagnostic(clones[1], "Unavailable wiki records binding"));
+    assert.deepEqual(diagnostic(clones[0], "records-root-shared")?.peers, [clones[1]]);
+    for (const { projects: [row] } of mixed.wikis) {
+      assert.deepEqual([row.inbox.pending_notes, row.train, row.budget], [null, null, null]);
+    }
+    assert.doesNotMatch(JSON.stringify(mixed), /secret|linked-store|998b4bc20326/);
     note(clones[0], "vault_id: INVALID\nprojects: []");
     assert.equal(inspect().wikis[0].projects[0].train, null);
   });
