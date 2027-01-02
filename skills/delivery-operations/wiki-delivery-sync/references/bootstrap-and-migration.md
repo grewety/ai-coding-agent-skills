@@ -2,6 +2,10 @@
 
 ## Fleet records
 
+Preview `wiki.mjs upgrade --dry-run` with 1.51.0 before confirming the exact preview. Both intact 1.50.0 inventories with 39 entries and their 38-entry predecessors are supported. Stop on unknown ownership or changed managed bytes. Upgrade Supervisor to 1.38.0 separately. Inspect [wiki records](local-environment-onboarding.md#wiki-records) and privately reverify runtime pins before use.
+
+On `legacy-wiki-records-unattributed`, inventory the old wiki directory privately. Retain an explicit verified legacy binding if needed. Never automatically copy grants, decisions, locks or pins. On `records-root-shared`, separate copied IDs or overrides and recheck all peers. Suspend dispatch before rollback, restore matching verified runtimes and pins together, and check both stores before resuming.
+
 Upgrade every reader to 1.42.0 or later before adding any `records_root` keys.
 Preview and confirm `project-add` with the same optional `--records-root <absolute-dir>`
 to store the path in ignored `_meta/local.md`. Keep paths private. Reject traversal,

@@ -207,8 +207,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.69.0, wiki sync
-  is 1.50.0, and Supervisor is 1.37.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.70.0, wiki sync
+  is 1.51.0, and Supervisor is 1.38.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1294,7 +1294,7 @@ A timeout or invalid reply fails the check and retires the reader.
 
 ### Supervisor context
 
-From a vault with wiki sync 1.50.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
+From a vault with wiki sync 1.51.0, run `node scripts/wiki.mjs context --project <name|all> --stage boot --json`. Select one project for a smaller private view. Both options are mandatory. The command reads local state without network access, locks, writes or grants. See [stage coverage and records roots](../skills/delivery-operations/wiki-delivery-sync/references/runtime-provenance.md#supervisor-context).
 
 For copied runtime scripts, set `WIKI_SKILL` and `SUPERVISOR_SKILL` to trusted absolute installation directories outside the vault. Verify the Project policy and Train policy headings on existing projects. The linked stage guide explains how to resolve package references.
 
@@ -1309,6 +1309,8 @@ Upgrade every reader to wiki sync 1.43.0 or later before adding optional section
 From the primary vault, run `node scripts/wiki.mjs local-config show` to inspect preferences. For example, `node scripts/wiki.mjs local-config set roles.supervisor.effort high` updates one field. Run doctor and env-probe after edits. Rotation uses only Supervisor preferences. A separate Supervisor grant remains necessary even when zero-touch mode is enabled.
 
 ### Fleet status
+
+Wiki uses a separate default records directory per canonical vault. Inspect the single wiki row with `env-probe --json`. Follow [private records setup](../skills/delivery-operations/wiki-delivery-sync/references/local-environment-onboarding.md#wiki-records) before moving a vault. Fleet ignores global overrides. On `records-root-shared`, every affected wiki loses note, train and budget observations while lane and bus counts stay independent. Doctor and fleet flag unattributed legacy state with `legacy-wiki-records-unattributed`.
 
 Run `node "$WIKI_SKILL/scripts/wiki.mjs" fleet-status --root <dir> --filter '*-delivery-wiki' --max-depth 3 --json`
 from a trusted installation. Repeat `--root` to scan more trees or `--vault` for

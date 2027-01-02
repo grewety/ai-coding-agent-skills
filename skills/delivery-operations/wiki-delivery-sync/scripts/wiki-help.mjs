@@ -323,7 +323,7 @@ Example:
   node scripts/wiki.mjs runtime-state --project <name> --change-id <id> [--records-root <dir>] [--root <dir>]
 
 Read a JSON object from standard input and replace the selected private runtime record.
-Set RECORDS_ROOT or pass --records-root. Supported keys are worktree_head, prs,
+For wiki, inspect the vault-scoped default with env-probe --json. Otherwise set RECORDS_ROOT or pass --records-root. Supported keys are worktree_head, prs,
 checks, orca_run, herdr_run and next_action. Values are single-line strings.`,
 
   view: `Usage:
@@ -450,7 +450,7 @@ The write flags separately persist the recap and later briefs.`,
 Set one role field in the ignored private note. Upgrade all readers first.`,
   "fleet-status": `Usage:
   node scripts/wiki.mjs fleet-status [--root <dir> ...] [--filter '*-delivery-wiki'] [--max-depth 3] [--vault <dir> ...] [--now <iso>] --json
-Read-only advisory snapshot. Repeat --root or --vault for multiple locations.`,
+Read-only advisory snapshot. Shared wiki roots suppress records observations for every peer. Repeat --root or --vault for multiple locations.`,
   "skill-doctor": `Usage:
   node scripts/wiki.mjs skill-doctor [--repo <dir>] [--project <name>] [--since <days>]
     [--include-global-skills] [--json] [--dry-run] [--report <dir>] [--emit-observations <dir>]

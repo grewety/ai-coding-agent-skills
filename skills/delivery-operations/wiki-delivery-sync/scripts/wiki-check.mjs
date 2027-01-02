@@ -11,7 +11,7 @@ import {
 } from "./wiki-runtime.mjs";
 import { diagnoseBindings, inspectRelationshipHealth, resolveStore, storeSettings } from "./scaffold-paths.mjs";
 import { boundRepositoryState, inspectVaultBaseline } from "./scaffold.mjs";
-import { incompatibleEffort, permissionRemedy, privateSettings } from "./local-config.mjs";
+import { incompatibleEffort, legacyState, permissionRemedy, privateSettings, wikiRecords } from "./local-config.mjs";
 import { findLocalWorktreeBindings, localWikiNote, projectFile } from "./wiki.mjs";
 import { lintNextBriefs } from "./wiki-overlap.mjs";
 import { agyReadiness, supervisorReadiness } from "./wiki-env-probe.mjs";
@@ -152,6 +152,14 @@ export function renderDoctor(result) {
 export function doctor(root, options = {}) {
   const platform = options.platform ?? process.platform;
   const checks = [];
+  if (existsSync(path.join(root, "projects/wiki/PROJECT.md"))) {
+    try {
+      if (legacyState(wikiRecords(root))) checks.push({ name: "legacy-wiki-records-unattributed",
+        status: "warn", message: "Verify legacy wiki records privately before migration." });
+    } catch (error) {
+      if (error.code !== "ENOENT") checks.push({ name: "wiki-records", status: "warn", message: "Cannot verify wiki records." });
+    }
+  }
   if (claimProjectConfigured(root, claimProjects(root))) {
     const protection = claimProjection(root, null, [], options);
     checks.push({
@@ -588,11 +596,15 @@ function intakeDiagnostic(message) {
 }
 
 function inspectLocalIntake(root, project, data, body, options) {
-  const roots = admissionRoots(project, options);
+  if (project === "wiki" && !intakeSignal(data)) {
+    legacyAbsence(root, project, data, options, { structural: true });
+    return;
+  }
+  const roots = admissionRoots(project, options, root);
   const local = existsSync(path.join(roots.recordsRoot, "intake"));
   const bound = existsSync(path.join(roots.configRoot, "intake-runtime.json"));
   if (!intakeSignal(data)) {
-    if (local && bound) legacyAbsence(root, project, data, roots, { structural: true });
+    if (local && bound) legacyAbsence(root, project, data, options, { structural: true });
     return;
   }
   const issue = isIntakeBriefSlug(data.slug);

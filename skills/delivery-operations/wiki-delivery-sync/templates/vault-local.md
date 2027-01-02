@@ -20,6 +20,7 @@ Only a wiki Supervisor may opt into `<hindsight-origin>/mcp/` with `X-Bank-Id: w
 
 - After upgrading all readers, optionally set `records_root` or its `_linux`, `_win32` and `_darwin` variants in the private project entry.
 
+- For wiki, inspect the vault-scoped default in private env-probe JSON. Keep any stable vault ID or explicit wiki records path only in the ignored local copy.
 - Record verified standalone config, records and worktree roots from the host report.
 
 ## Local Host CLIs & Multiplexers

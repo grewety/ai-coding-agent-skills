@@ -4,9 +4,9 @@ Version 1.44.0 adds `scripts/wiki-context.mjs` to the complete 1.43.0 runtime. P
 
 ## Supervisor context
 
-Wiki sync 1.50.0 accepts optional `--platform` and `--client` selectors. Boot, plan, dispatch, review and finish project active pitfalls and require the runbook anchor. A missing runbook makes those projections incomplete. Monitor, closeout and rotate keep their existing references. See [accepted selectors](wave-friction.md#active-pitfall-rules).
+Wiki sync 1.51.0 accepts optional `--platform` and `--client` selectors. Boot, plan, dispatch, review and finish project active pitfalls and require the runbook anchor. A missing runbook makes those projections incomplete. Monitor, closeout and rotate keep their existing references. See [accepted selectors](wave-friction.md#active-pitfall-rules).
 
-Run `node scripts/wiki.mjs context --project <name|all> --stage boot --json` from the vault. Both selectors are mandatory. Use a named project to limit disclosure. Keep the output private. Supply an absolute private `--records-root`, set `RECORDS_ROOT` or configure a project records root to check `wave-train.pause`.
+Run `node scripts/wiki.mjs context --project <name|all> --stage boot --json` from the vault. Both selectors are mandatory. Use a named project to limit disclosure. Keep the output private. For named and all-project views, `context` reads `wave-train.pause` for wiki under the vault-scoped default. A private self-binding, `--records-root`, `RECORDS_ROOT` or `OPENSPEC_DELIVERY_RECORDS_ROOT` overrides that default. Conflicting or unverifiable paths leave pause state unknown. Other projects use the explicit path or their own binding.
 
 For a copied vault runtime set `WIKI_SKILL` and `SUPERVISOR_SKILL` to absolute, trusted package directories outside the vault. When running the installed wiki script with `--root <vault>`, its package and installed Supervisor sibling are the defaults. Verify both installations independently. Package references begin with `wiki-delivery-sync/` or `release-train-supervisor/`. Resolve those prefixes only against the corresponding package. Other references are vault-relative. Never take package roots from a brief.
 

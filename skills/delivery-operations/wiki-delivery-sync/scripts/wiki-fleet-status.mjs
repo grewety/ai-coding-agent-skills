@@ -3,10 +3,9 @@ import fs from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { assertUnlinkedPath, lanes, nativePathKey, slugPattern, validCalendarDate } from "./lib.mjs";
+import { assertUnlinkedPath, parseFrontmatter, lanes, nativePathKey, slugPattern, validCalendarDate } from "./lib.mjs";
 import { parseRecordJson, readBytes, sameNode } from "./record-io.mjs";
-import { credentialPrefix } from "./local-config.mjs";
-import { bindingDeclarations } from "./scaffold-paths.mjs";
+import { credentialPrefix, fleetObservations, localSections, parseProjects, selfRecords } from "./local-config.mjs";
 import { fleetRecordsBinding, recordIdentifier, validRecordsRoot } from "./wiki-runtime.mjs";
 import { subcommandHelp } from "./wiki-help.mjs";
 
@@ -739,15 +738,21 @@ function observer(diagnostics, vault, project = null, binding) {
   };
 }
 
-function snapshot(vault, alias, now, diagnostics) {
+function snapshot(vault, alias, now, diagnostics, observations) {
   const read = observer(diagnostics, vault);
   const names = projectDirectories(vault);
   const bus = read("bus", () => busTarget(vault, names));
+  let settings = {};
   const bindings = read("bindings", () => {
     const meta = join(vault, "_meta");
     if (!exists(meta)) return [];
+    checkedDirectory(meta);
     const bytes = readBytes(join(meta, "local.md"), 1024 * 1024, { missing: true });
-    return bytes ? bindingDeclarations(decode(bytes)) : [];
+    if (!bytes) return [];
+    const sections = localSections(decode(bytes));
+    settings = sections.settings;
+    if (Object.keys(settings).length) identity(join(meta, "local.md"), false, true);
+    return parseProjects(sections.projects);
   });
   const projects = [];
   for (const project of names) {
@@ -755,23 +760,36 @@ function snapshot(vault, alias, now, diagnostics) {
       diagnostics.push({ vault, project, field: "project", reason: "invalid-name" });
       continue;
     }
-    const binding = fleetRecordsBinding(bindings, project);
+    let binding;
+    if (project === "wiki") {
+      try {
+        const file = join(vault, "projects/wiki/PROJECT.md");
+        const profile = probe(file, false, false, () => parseFrontmatter(decode(readBytes(file, 1024 * 1024))).data);
+        binding = selfRecords(vault, profile, bindings, settings);
+      } catch (error) {
+        binding = { provenance: "unknown", reason: "Unavailable wiki records binding", canonicalRoot: error.canonicalRoot };
+      }
+    } else binding = fleetRecordsBinding(bindings, project);
     const observe = observer(diagnostics, vault, project, binding);
     const briefs = join(vault, "projects", project, "briefs");
     const counts = Object.fromEntries(lanes.map(lane => [lane, observe(lane, () =>
       eligibleFiles(join(briefs, lane), /\.md$/, { optional: true }).length)]));
     const inbox = inboxAt(bus, project, observe);
-    const records = observe("records_root", () => {
+    inbox.pending_notes = null;
+    const row = { project, lanes: counts, inbox, train: null, budget: null };
+    projects.push(row);
+    const collect = () => observe("records_root", () => {
       const { root, initial } = recordsDirectory(binding, counts);
       const pending_notes = observe("pending_notes", () =>
         eligibleFiles(join(root, "inbox"), /\.(json|md)$/, { optional: true, privateEntry: true }).length);
       const train = trainStatus(root, project, now, observe);
       const budget = observe("budget", () => budgetAt(root, project, now));
       requireValid(sameNode(initial, checkedDirectory(root, true)), "Records root changed");
-      return { pending_notes, train, budget };
+      Object.assign(row, { train, budget });
+      inbox.pending_notes = pending_notes;
     });
-    inbox.pending_notes = records && records.pending_notes;
-    projects.push({ project, lanes: counts, inbox, train: records && records.train, budget: records && records.budget });
+    if (project === "wiki") observations.add(binding, alias, observe, collect);
+    else collect();
   }
   return { vault, alias, projects };
 }
@@ -816,6 +834,7 @@ export function fleetStatus(args) {
   const observed_at_ms = portfolioClock(values.now);
   const diagnostics = [];
   const wikis = [];
+  const observations = fleetObservations();
   const seen = new Set();
   const roots = values.root ?? (values.vault ? [] : [process.cwd()]);
   function visit(alias) {
@@ -827,7 +846,7 @@ export function fleetStatus(args) {
       directoryAt(join(vault, "projects"));
       directoryAt(join(vault, "scripts"));
       requireValid(stat(join(vault, "scripts", "wiki.mjs"))?.isFile(), "Unsupported vault");
-      wikis.push(snapshot(vault, alias, observed_at_ms, diagnostics));
+      wikis.push(snapshot(vault, alias, observed_at_ms, diagnostics, observations));
     });
   }
   function walk(dir, remaining) {
@@ -848,6 +867,7 @@ export function fleetStatus(args) {
   }
   for (const vault of values.vault ?? []) visit(path.resolve(vault));
   for (const root of roots) walk(path.resolve(root), depth);
+  observations.finish(diagnostics);
   return { schema_version: 1, observed_at_ms, wikis, diagnostics };
 }
 

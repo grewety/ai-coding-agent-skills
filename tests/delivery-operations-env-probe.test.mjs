@@ -172,9 +172,8 @@ fixtureTest("env-probe uses bounded direct commands and platform-specific defaul
     assert.equal(observation.multiplexers.workspaces, null);
     assert.equal(observation.projects[0].worktreePolicy.mode, "primary-checkout");
     assert.equal(observation.ssh.transport, windows ? "windows-openssh-pipe" : "ssh-auth-sock");
-    assert.equal(observation.projects[0].recordsRoot, platform === "darwin" ? "/fixture/custom-state/openspec-delivery/wiki" :
-      windows ? paths.join(home, "AppData", "Local", "openspec-delivery", "wiki", "state") :
-        "/fixture/.local/state/openspec-delivery/wiki");
+    assert.equal(observation.projects[0].recordsRoot, null);
+    assert.match(observation.projects[0].recordsDiagnostic, /Cannot verify/);
     assert.deepEqual(observation.multiplexers.worktrunk, { installed: false, binary: null, version: null,
       herdrPlugin: { detected: false, source: null } });
     assert.ok(calls.every(({ options }) => options.shell === false && options.timeout === 3000 && !options.env.API_TOKEN));
@@ -337,7 +336,7 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     const configRoot = paths.join(home, "config-override");
     const cacheRoot = paths.join(home, "cache-override");
     const files = new Map([
-      [paths.join(vault, "projects/wiki/PROJECT.md"), "---\nnext_promotion_policy: after-wave\n---\n"],
+      [paths.join(vault, "projects/wiki/PROJECT.md"), "---\ntype: project\nnext_promotion_policy: after-wave\n---\n"],
       [paths.join(vault, "projects/app/PROJECT.md"), "---\nnext_promotion_policy: invalid\n---\n"],
       [paths.join(vault, "projects/managed/PROJECT.md"), "---\ntype: project\n---\n"],
       [paths.join(vault, "projects/other/PROJECT.md"), "---\nnext_promotion_policy: concurrent\n---\n"],
@@ -412,6 +411,8 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
       { codex: "unverified", claude: "unverified" } : { codex: "installed", claude: "missing", omp: "installed", mastracode: "missing" });
     assert.equal(wikiProject.nextPromotionPolicy, "after-wave");
     assert.equal(wikiProject.source, "PROJECT.md");
+    assert.equal(wikiProject.recordsRoot, null);
+    assert.match(wikiProject.recordsDiagnostic, /Cannot verify/);
     assert.match(appProject.error, /next_promotion_policy/);
     assert.equal(managedProject.nextPromotionPolicy, "concurrent");
     assert.equal(managedProject.source, "default");
@@ -449,6 +450,18 @@ fixtureTest("env-probe reconciles workspace observations and product policies ac
     assert.doesNotMatch(report, /Confirm the worktree owner, visibility and setup hook for (?:app|managed) separately\./);
     if (!windows) assert.match(report, /herdr integration install claude/);
     assert.doesNotMatch(JSON.stringify(observation) + report, /-secret/);
+    const clean = { ...config, env: { ...config.env } };
+    delete clean.env.OPENSPEC_DELIVERY_RECORDS_ROOT;
+    assert.match(envProbe(vault, clean).projects[0].recordsRoot, /wiki-[0-9a-f]{12}/);
+    const originalLocal = files.get(localPath);
+    const boundRows = [{ project_key: "wiki", records_root: paths.join(home, "pinned") }, ...JSON.parse(bindings)];
+    files.set(localPath, originalLocal.replace(bindings, JSON.stringify(boundRows)));
+    const bound = envProbe(vault, clean).projects.filter(row => row.project_key === "wiki");
+    assert.equal(bound.length, 1);
+    assert.equal(bound[0].recordsRoot, boundRows[0].records_root);
+    assert.equal(bound[0].nextPromotionPolicy, "after-wave");
+    assert.equal(bound[0].source, "PROJECT.md");
+    files.set(localPath, originalLocal);
     linkedWiki = true;
     const linked = envProbe(vault, config);
     assert.equal(linked.projects[0].worktreePolicy.mode, "primary-checkout");
@@ -829,7 +842,8 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const calls = [];
     const row = { project_key: "web", project_path: "projects/web", repository: "team/alpha", repository_root: repo };
     const configure = (entry, body = "") => writeFile(local, `---\nprojects: ${JSON.stringify([entry])}\n---\n${body}`);
-    const observe = hermesProject => envProbe(vault, {
+    const observe = (hermesProject, preview = {}) => envProbe(vault, {
+      ...preview,
       env: { PATH: root }, home: root, hermesProject, baseline: () => ({}), wikiCheck: () => [],
       command(file, args) {
         if (file === binary("git")) return { status: 0, stdout: "" };
@@ -847,14 +861,39 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const collision = { ...row, project_key: "wiki", project_path: "projects/wiki" };
     await configure(collision);
     const unconfigured = observe();
-    assert.deepEqual(unconfigured.projects.map(p => p.hermesSupervisor.status), ["skip", "skip"]);
+    assert.deepEqual(unconfigured.projects.map(p => p.hermesSupervisor.status), ["skip"]);
     assert.ok(!unconfigured.verification.pendingActions.some(action => /Hermes/.test(action)));
-    assert.deepEqual(observe("wiki").projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
+    assert.deepEqual(observe("wiki").projects.map(p => p.hermesSupervisor.status), ["fail"]);
     await configure({ ...collision, hermes_profile: "product-lead" });
-    assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
+    assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail"]);
     await configure(collision, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");
-    assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail", "fail"]);
+    assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail"]);
     assert.ok(calls.every(args => args[0] === "--version"));
+    const store = path.join(root, "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await writeFile(path.join(store, ".openspec-store/store.yaml"), "id: wiki-plan\n");
+    await mkdir(path.join(vault, "projects/wiki"), { recursive: true });
+    await writeFile(path.join(vault, "projects/wiki/PROJECT.md"),
+      "---\ntype: project\nrepo: team/alpha\nnext_promotion_policy: after-wave\n---\n");
+    for (const preview of [true, false]) {
+      await configure({ ...collision, hermes_profile: "vault-lead", records_root: root,
+        ...(!preview && { openspec_store: "wiki-plan", openspec_store_root: store }) });
+      const report = observe(undefined, { project: "wiki",
+        ...(preview && { openspecStore: "wiki-plan", openspecStoreRoot: store }) });
+      const rows = JSON.parse(JSON.stringify(report)).projects;
+      assert.equal(rows.length, 1);
+      const [self] = rows;
+      assert.equal(self.repository_root, vault);
+      assert.equal(self.repository, row.repository);
+      assert.equal(self.nextPromotionPolicy, "after-wave");
+      assert.equal(self.hermes_profile, "vault-lead");
+      assert.equal(self.recordsRoot, root);
+      assert.equal(self.recordsProvenance, "explicit");
+      assert.equal(self.openspec_store, "wiki-plan");
+      assert.equal(self.openspec_store_root, store);
+      assert.equal(self.openspecStoreId, "wiki-plan");
+      assert.equal(self.openspecStoreRoot, store);
+    }
     await configure(row);
     assert.equal(observe("web").projects[1].hermesSupervisor.profile, "alpha-supervisor");
     await configure({ ...row, hermes_profile: "wrong" }, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");
@@ -897,7 +936,7 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
   await write(vault, "projects/app/PROJECT.md", "---\nproject_key: app\nrepository: example/app\n---\n");
   const before = await snapshotFiles(vault);
   const report = probe();
-  assert.equal(report.vault.baselineVersion, "1.50.0");
+  assert.equal(report.vault.baselineVersion, "1.51.0");
   if (process.platform !== "win32") {
     const { doctor } = await loadWiki("wiki-check");
     const base = path.join(root, "insecure-base");

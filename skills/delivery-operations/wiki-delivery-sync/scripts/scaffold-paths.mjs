@@ -1,4 +1,4 @@
-import { localSections, parseProjects, rootKey } from "./local-config.mjs";
+import { localSections, parseProjects, recordsOnly, rootKey } from "./local-config.mjs";
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
@@ -697,12 +697,12 @@ export function readBindings(contents, vault, platform = process.platform) {
 
 export function diagnoseBindings(contents, vault, platform) {
   const invalidProjects = [];
-  const { bindings, settings } = readBindingDocument(contents, vault, platform, invalidProjects);
-  return { bindings, invalidProjects, settings };
+  const { bindings, settings, declarations } = readBindingDocument(contents, vault, platform, invalidProjects);
+  return { bindings, invalidProjects, settings, declarations };
 }
 
 export function hasLocalHeader(contents) {
-  return /^---\r?\n(?:projects|roles|downstream_wikis|hub_wiki):/.test(contents);
+  return /^---\r?\n(?:projects|roles|downstream_wikis|hub_wiki|vault_id|wiki_records_root(?:_linux|_darwin|_win32)?):/.test(contents);
 }
 
 export function bindingDeclarations(contents) {
@@ -716,6 +716,11 @@ export function readBindingDocument(contents, vault, platform = process.platform
   const paths = platform === "win32" ? path.win32 : path.posix;
   const bindings = projects.map(source => {
     const entry = { ...source };
+    if (recordsOnly(entry)) {
+      if (seen.has("wiki")) throw new Error("Conflicting private bindings");
+      seen.add("wiki");
+      return null;
+    }
     validateIdentity(entry.project_key, entry.repository);
     if (entry.project_path !== `projects/${entry.project_key}` || seen.has(entry.project_key.toLowerCase())) throw new Error("Conflicting private bindings");
     seen.add(entry.project_key.toLowerCase());

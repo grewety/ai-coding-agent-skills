@@ -11,7 +11,7 @@ import {
   locateActiveBrief, extractBriefDependencies, normalizeScopePath, pathsOverlap, projectFile, readLaneBriefs, readShippedBriefs,
   requireChangeId, requireProject, verifyExpectedSha,
 } from "./wiki-briefs.mjs";
-import { admissionRoots, checkIntakeReviews, intakeSignal } from "./wiki-contribution-intake.mjs";
+import { admissionRoots, checkIntakeReviews, intakeSignal, legacyAbsence } from "./wiki-contribution-intake.mjs";
 import { checkVault } from "./wiki-check.mjs";
 import { claimProjectConfigured, dependencyIds } from "./wiki-claims.mjs";
 import { verifiedShipment } from "./wiki-overlap.mjs";
@@ -70,7 +70,8 @@ export function resolveReviewBrief(root, values) {
   const index = inventory(root, project);
   const item = index.resolve(id);
   if (!item.source || item.lane === "contributed") throw new Error("Expected an active editable brief");
-  if (intakeSignal(item.data)) checkIntakeReviews(item.data, admissionRoots(project), true);
+  if (intakeSignal(item.data)) checkIntakeReviews(item.data, admissionRoots(project, values, root), true);
+  else if (project === "wiki") legacyAbsence(root, project, item.data, values);
   return { item, policy: index.review };
 }
 
@@ -516,6 +517,10 @@ function mutate(root, project, command, values) {
   if (!backlog.includes(item.lane)) throw new Error("Cannot groom briefs/" + item.lane + "/" + changeId);
   if (item.data.owner !== undefined || claimProjectConfigured(root, project)) {
     throw new Error("Grooming requires an ownerless brief without shared claims");
+  }
+  if (project === "wiki") {
+    if (intakeSignal(item.data)) checkIntakeReviews(item.data, admissionRoots(project, values, root), true);
+    else legacyAbsence(root, project, item.data, values);
   }
   const original = item.source;
   verifyExpectedSha(root, item.file, original.digest, values["expected-sha"]);

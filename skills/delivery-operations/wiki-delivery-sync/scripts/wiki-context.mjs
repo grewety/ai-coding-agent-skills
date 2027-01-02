@@ -7,7 +7,7 @@ import {
 } from "./lib.mjs";
 import { extractMarkdownSection, readGoalContract, readLaneBriefs, requireChangeId } from "./wiki-briefs.mjs";
 import { claimProjectConfigured, claimProjection } from "./wiki-claims.mjs";
-import { incompatibleEffort, privateSettings } from "./local-config.mjs";
+import { incompatibleEffort, privateSettings, wikiRecords } from "./local-config.mjs";
 import { boundRepositoryState, diagnoseBindings } from "./scaffold-paths.mjs";
 import { canonicalCheckoutRoot, checkoutInventory, extractHeadings, matchesHeading, primaryCheckoutProblems, readRuntime } from "./wiki-runtime.mjs";
 import { privateRecordsRoot } from "./record-io.mjs";
@@ -267,8 +267,9 @@ function projectView(options, readers, report, project, items, local) {
     const holds = extractMarkdownSection(train, "Holds");
     if (holds.trim()) view.holds.train = { label: "untrusted data", text: holds };
   }
-  const records = options.recordsRoot ?? binding?.records_root;
+  let records;
   try {
+    records = project === "wiki" ? wikiRecords(root, options.recordsRoot).root : options.recordsRoot ?? binding?.records_root;
     view.paused = observePause(records);
   } catch {
     report.missingInputs.add(project + "/wave-train.pause");
