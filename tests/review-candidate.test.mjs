@@ -281,6 +281,20 @@ test("large modified tests retain limits for plans, attachments, fixes and impac
   }
 });
 
+test("large modified tests fail closed when either verified source is missing", () => {
+  const base = { oid: "base" };
+  const target = { oid: "target" };
+  const eligible = new Set([base, target]);
+  for (const present of [base, target]) {
+    const inventory = new Map([[present.oid, Buffer.alloc(sharedChecks.fileLimit + 1)]]);
+    assert.throws(() => sharedChecks.testContextNotices({
+      eligible, inventory, needed: [base, target], totalLimit: schemas.totalLimit,
+      entries: [{ before: "tests/edit.mjs", after: "tests/edit.mjs" }], diff: "",
+      sourceEntry: name => name.startsWith("base/") ? base : target,
+    }), /Missing oversized test source/);
+  }
+});
+
 test("large modified tests charge repeated source blobs against the aggregate limit", async t => {
   const size = 2200000;
   const { f } = await modifiedTests(t, [size, size], (before, after) => {

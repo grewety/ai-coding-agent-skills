@@ -116,7 +116,13 @@ function testContextNotice(name, bytes) {
 export function testContextNotices({ entries, diff, eligible, needed, inventory, sourceEntry, totalLimit,
   annotateSection, checkSourcePaths }) {
   const notices = new Map();
-  if (![...eligible].some(entry => inventory.get(entry.oid).length > fileLimit)) return notices;
+  const oversized = new Set();
+  for (const entry of eligible) {
+    const size = inventory.get(entry.oid)?.length;
+    need(size !== undefined, "Missing oversized test source");
+    if (size > fileLimit) oversized.add(entry);
+  }
+  if (!oversized.size) return notices;
 
   // The Git batch deduplicates object IDs. Charge every path before scanning repeated sources.
   let remaining = totalLimit;
@@ -129,7 +135,7 @@ export function testContextNotices({ entries, diff, eligible, needed, inventory,
     const base = sourceEntry("base/" + entry.before);
     const target = sourceEntry("target/" + entry.after);
     if (!eligible.has(base) || !eligible.has(target)) continue;
-    if (inventory.get(base.oid).length <= fileLimit && inventory.get(target.oid).length <= fileLimit) continue;
+    if (!oversized.has(base) && !oversized.has(target)) continue;
     const section = sections[index];
     need(section?.startsWith(`diff --git a/${entry.before} b/${entry.after}\n`) && /^@@ /m.test(section),
       "Missing oversized test diff hunk");

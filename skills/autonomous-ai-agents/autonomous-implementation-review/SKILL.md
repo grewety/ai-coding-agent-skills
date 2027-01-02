@@ -31,7 +31,7 @@ Charter-v1 readiness grants no freeze, approval, execution or remote writes.
 
 ## Runtime and review
 
-For eligible top-level `tests/*.mjs` edits above 128 KiB, read source notices and all patches. Targeted fixes, impacted files, attachments and plans require whole files.
+For eligible top-level `tests/*.mjs` edits above 128 KiB, read source notices and all patches. Citation follow-ups, targeted fixes, impacted files, attachments and plans require whole files.
 
 Bind roles with `scripts/detect-agents.mjs` and `scripts/setup.mjs`.
 [Worker runtime](references/terminal-adapters.md#worker-runtime) and [Direct-CLI review](references/worker-handoff.md#direct-cli-candidate-and-approach-review)
@@ -77,15 +77,15 @@ Example only
 `/goal draft` starts execution. Inspect `/goal show`. Resume from repository truth.
 
 Use `/goal`, not `/loop`. The operator controls `/subgoal` and pause/resume.
-For compression run `/goal pause`, `/compress here 2`, `/context`, `/goal resume`.
+To compress, run `/goal pause`, `/compress here 2`, `/context`, `/goal resume`.
 
 ## Procedure
 
 1. Verify isolation via `openspec-delivery`. Reuse verified evidence. Stop discovery once bound.
 2. Verify installed version against source and integrated-parent authority before edits. The Driver edits by default. Follow [launch and settlement](references/worker-handoff.md#worker-launch-and-settlement).
-3. Before gates, verify sealed settlement and exact-path output. Use `readHandoff` and `exposeOperatorInteraction` on waits (Herdr fallback, one `--resume-from` on `inconclusive`). See [Executor turn-cap recovery](#executor-turn-cap-recovery).
+3. Before gates, verify sealed settlement and exact-path output. Use `readHandoff` and `exposeOperatorInteraction` on waits (Herdr fallback, one `--resume-from` on `inconclusive`). See [cap recovery](#executor-turn-cap-recovery).
 4. Freeze the committed candidate via `openspec-delivery`. Send its packet and gates to the Reviewer.
-5. Follow `references/worker-handoff.md`. Require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
+5. Per `references/worker-handoff.md`, require actionable findings or literal `Verdict: No findings` with empty findings and empty coverage limitations.
 6. Reproduce and fix confirmed findings within contract. Rerun gates and review (cap 8 cycles, 2 for frozen legacy work).
 7. Delivery publishes. Use `git-commit-message`. Verify separate push/PR/merge authority and remote refs.
 8. Stop at group boundary or blocker.
