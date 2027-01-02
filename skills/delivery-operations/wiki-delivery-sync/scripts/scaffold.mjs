@@ -1,5 +1,5 @@
 import { replaceProjects } from "./local-config.mjs";
-import { installRuntime, mergeRecordsRoot } from "./wiki-runtime.mjs";
+import { installRuntime, mergeRecordsRoot, unchanged } from "./wiki-runtime.mjs";
 import { readBytes } from "./record-io.mjs";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -349,11 +349,12 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
     if (bytes === null) return true;
     writeFileSync(fd, bytes);
   } catch (error) {
-    if (bytes === null) {
-      opened ??= fstatSync(fd, { bigint: true });
+    if (bytes !== null || !opened) throw error;
+    try {
       for (const [directory, info] of parents) assertDirectory(directory, info);
-      if (opened.isFile() && opened.ino !== 0n && sameNode(nodeInfo(target), opened)) unlinkSync(target);
-    }
+      const current = nodeInfo(target);
+      if (current?.isFile() && current.size === 0n && unchanged(opened, current)) unlinkSync(target);
+    } catch { /* Preserve the verification failure. */ }
     throw error;
   } finally {
     closeSync(fd);

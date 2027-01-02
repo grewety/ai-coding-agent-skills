@@ -5,7 +5,7 @@ import { existsSync, linkSync, renameSync, unlinkSync, lstatSync, mkdirSync, rea
 import path from "node:path";
 import { homedir } from "node:os";
 import { standaloneRoots, markdownOutsideCode, githubIdentity, gitValue, projectNames, projectRepository, safeVaultPath, readText, datePattern, slugPattern, parseFrontmatter, yearMonthPattern, discoverWorktrees, git, gitCheckoutPaths, sameNativePath, validChangeId, verifyRegisteredWorktree } from "./lib.mjs";
-import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
+import { publishBytes, readBytes, sameNode, verifyPrivateDirectory } from "./record-io.mjs";
 
 const limit = 16 * 1024;
 const fields = new Set(["worktree_head", "prs", "checks", "orca_run", "herdr_run", "next_action"]);
@@ -662,6 +662,14 @@ export function mainHealthChecks(root, bindings, options) {
     }
   }
   return checks;
+}
+
+// Compare bigint stats without atime, which our own verification reads may update.
+export function unchanged(before, after) {
+  if (before === null) return after === null;
+  return sameNode(before, after) && before.nlink === after.nlink && before.mode === after.mode &&
+    before.uid === after.uid && before.gid === after.gid && before.size === after.size &&
+    before.ctimeNs === after.ctimeNs && before.mtimeNs === after.mtimeNs && before.birthtimeNs === after.birthtimeNs;
 }
 
 export function validRecordsRoot(value, paths = path) {

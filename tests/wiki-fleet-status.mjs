@@ -767,13 +767,52 @@ async function trainControls(t) {
     }`);
   result(pause, null, [], failRecheck(marker));
   assert.equal(fs.existsSync(marker), false);
+  result(pause, null, [], failRecheck(marker, "fs.appendFileSync(target, 'peer update')"));
+  assert.equal(fs.readFileSync(marker, "utf8"), "peer update");
+  fs.unlinkSync(marker);
   result(pause, null, [], failRecheck(marker, "fs.renameSync(target, target + '.old'); fs.writeFileSync(target, 'peer')"));
   assert.equal(fs.readFileSync(marker, "utf8"), "peer");
   fs.unlinkSync(marker);
+  const { createPrivateMarker } = await loadWiki("scaffold");
+  const originalError = new Error("verification failure");
+  const failCleanup = () => { throw new Error("cleanup failure"); };
+  const unlink = t.mock.method(fs, "unlinkSync", failCleanup);
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => createPrivateMarker(directory, fs.statSync(directory, { bigint: true }),
+      "wave-train.pause", () => { throw originalError; }), error => error === originalError);
+    assert.equal(unlink.mock.callCount(), 1);
+  } finally {
+    unlink.mock.restore();
+    syncBuiltinESMExports();
+  }
+  fs.unlinkSync(marker);
   const wikiProfile = join(vault, "projects/wiki/PROJECT.md");
   mkdir(path.dirname(wikiProfile));
+  const changeProfile = (collide = false) => fault(`
+    const list = fs.readdirSync;
+    const profile = ${JSON.stringify(wikiProfile)};
+    let reads = 0;
+    fs.readdirSync = (dir, ...args) => {
+      if (dir === ${JSON.stringify(join(vault, "projects"))} && ++reads === 2) {
+        fs.writeFileSync(profile, "---\\ntype: project\\nrepo: team/alpha\\n---\\n");
+        if (${collide}) fs.writeFileSync(${JSON.stringify(local)}, ${JSON.stringify(
+          "---\nprojects: " + JSON.stringify([configured, { project_key: "wiki", records_root: directory }]) + "\n---\n")});
+      }
+      return list(dir, ...args);
+    }`);
+  result(pause, null, [], changeProfile());
+  assert.equal(fs.existsSync(marker), false);
+  fs.unlinkSync(wikiProfile);
   result(pause, "paused");
+  put(wikiProfile, "---\ntype: project\nrepo: team/wiki\n---\n");
+  const pausedMarker = fs.statSync(marker, { bigint: true });
+  result(resume, null, [], changeProfile());
+  assert.equal(fs.statSync(marker, { bigint: true }).ino, pausedMarker.ino);
+  fs.unlinkSync(wikiProfile);
   result(resume, "resumed");
+  result(pause, null, [], changeProfile(true));
+  assert.equal(fs.existsSync(marker), false);
   put(wikiProfile, "---\ntype: project\nrepo: team/wiki\n---\n");
   const stale = { project_key: "wiki", project_path: "projects/wiki", repository: "team/wiki", repository_root: join(root, "gone") };
   configure([configured, stale]);
@@ -864,8 +903,26 @@ async function trainControls(t) {
   assert.ok(fs.existsSync(marker));
   result(resume, "resumed", explicit);
   assert.equal(fs.existsSync(fallback), false);
+  const { runTrainControl } = await loadWiki("wiki-train-control");
+  const listFiles = fs.readdirSync;
+  const list = t.mock.method(fs, "readdirSync", (...params) => {
+    if (fs.existsSync(fallback)) throw originalError;
+    return listFiles(...params);
+  });
+  const remove = t.mock.method(fs, "rmdirSync", failCleanup);
+  try {
+    assert.throws(() => runTrainControl([pause, ...args]), error => error === originalError);
+    assert.equal(remove.mock.callCount(), 1);
+  } finally {
+    list.mock.restore();
+    remove.mock.restore();
+  }
+  fs.rmdirSync(fallback);
   result(pause, null, [], failRecheck(fallback));
   assert.equal(fs.existsSync(fallback), false);
+  result(pause, null, [], failRecheck(fallback, "fs.utimesSync(target, 1000, 1000)"));
+  assert.equal(fs.statSync(fallback).mtimeMs, 1000000);
+  fs.rmdirSync(fallback);
   result(pause, null, [], failRecheck(fallback, "fs.renameSync(target, target + '.old'); fs.mkdirSync(target)"));
   fs.rmdirSync(fallback);
   if (process.platform !== "win32") {

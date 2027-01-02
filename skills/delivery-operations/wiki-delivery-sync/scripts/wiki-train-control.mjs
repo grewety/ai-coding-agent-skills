@@ -7,7 +7,7 @@ import { parseRecordJson, readBytes, sameNode, verifyPrivateDirectory } from "./
 import { createPrivateMarker } from "./scaffold.mjs";
 import { checkedDirectory, identity, validatedGrant } from "./wiki-fleet-status.mjs";
 import { subcommandHelp } from "./wiki-help.mjs";
-import { fleetRecordsBinding, validRecordsRoot } from "./wiki-runtime.mjs";
+import { fleetRecordsBinding, unchanged, validRecordsRoot } from "./wiki-runtime.mjs";
 
 const standard = "wave-train.pause";
 const windows = process.platform === "win32";
@@ -20,11 +20,6 @@ function requireValid(value) {
 function canonical(value) {
   requireValid(validRecordsRoot(value) && path.resolve(value) === value);
   return nativePathKey(value);
-}
-
-function unchanged(before, after) {
-  return before === null ? after === null : sameNode(before, after) &&
-    before.ctimeNs === after.ctimeNs && before.mtimeNs === after.mtimeNs && before.size === after.size;
 }
 
 function checkPeer(root, peer, bindingFor, vault, rows, settings) {
@@ -64,9 +59,9 @@ function selection({ vault, project, override }) {
   function directory(dir) {
     evidence.push(checkedDirectory(dir));
   }
-  function metadata(file, { optional = false, privateFile = false, track = true } = {}) {
+  function metadata(file, { optional = false, privateFile = false } = {}) {
     const initial = identity(file, false, privateFile, optional);
-    if (track) evidence.push(initial);
+    evidence.push(initial);
     if (!initial) return null;
     const bytes = readBytes(file, 1024 * 1024, { ownerOnly: privateFile });
     requireValid(unchanged(initial, identity(file, false, privateFile)));
@@ -97,7 +92,9 @@ function selection({ vault, project, override }) {
   function bindingFor(name) {
     if (name !== "wiki") return fleetRecordsBinding(rows, name);
     const file = path.join(projects, name, "PROJECT.md");
-    const profile = parseFrontmatter(metadata(file, { track: name === project })).data;
+    const contents = metadata(file, { optional: name !== project });
+    requireValid(contents !== null);
+    const profile = parseFrontmatter(contents).data;
     return selfRecords(vault, profile, rows, settings);
   }
   const binding = bindingFor(project);
@@ -168,10 +165,13 @@ function controlTrain(options, pause) {
     const store = { root, dir, verify };
     return pause ? pauseTrain(store) : resumeTrain(store, options.project);
   } catch (error) {
-    // rmdir is nonrecursive and refuses a leaf populated by another writer.
-    if (created && sameNode(ancestor, verifiedParent()) &&
-      sameNode(created, fs.lstatSync(root, { bigint: true, throwIfNoEntry: false }))) {
-      fs.rmdirSync(root);
+    try {
+      if (created && sameNode(ancestor, verifiedParent()) &&
+        unchanged(created, fs.lstatSync(root, { bigint: true, throwIfNoEntry: false }))) {
+        fs.rmdirSync(root);
+      }
+    } catch {
+      // Preserve the original error if a concurrent writer prevents cleanup.
     }
     throw error;
   }
