@@ -830,7 +830,7 @@ test("host OAuth refuses expired and invalid file credentials before launch", as
     };
     const result = await runReview([...hostArgs, "--executable", executable], {
       ...options,
-      hostEnv: { ...options.hostEnv, ...forwarded, ANTHROPIC_API_KEY: "synthetic-secret", OTHER_SECRET: "synthetic-secret" },
+      hostEnv: { ...options.hostEnv, ...forwarded, ANTHROPIC_API_KEY: "synthetic-val", OTHER_SECRET: "synthetic-val" },
       resolveExecutable(name, lookup) {
         resolutions.push({ name, ...lookup });
         return executable;
