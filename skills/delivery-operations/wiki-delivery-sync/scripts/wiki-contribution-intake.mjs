@@ -458,6 +458,7 @@ function wikiAbsence(vault, brief, records, legacy, config, explicit, structural
       const names = new Set(readdirSync(dir));
       for (const name of names) {
         const file = path.join(dir, name);
+        if (process.platform !== "win32") verify(lstatSync(file).mode & 0o444);
         if (collection === "decisions") {
           absent(name !== id + ".json");
           const decision = readPrivateJson(file, 65536);
@@ -500,7 +501,7 @@ function wikiAbsence(vault, brief, records, legacy, config, explicit, structural
       }
     }
     verify(analyses.every(digest => snapshots.has(digest)));
-    if (!structural) verify(pinned && root === records, "Unverified records binding");
+    if (!structural && root === records) verify(pinned, "Unverified records binding");
   }
 }
 

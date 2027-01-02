@@ -2264,12 +2264,13 @@ async function testContext(t) {
       const other = await scratch(t);
       gitIn(other, "init", "-qb", "main");
       boot(initVault, other);
+      const { nativePathKey } = await loadWiki("lib");
       const state = path.join(root, "independent-state");
       const isolated = { ...env, XDG_STATE_HOME: state };
       delete isolated.RECORDS_ROOT;
       delete isolated.OPENSPEC_DELIVERY_RECORDS_ROOT;
       for (const target of [vault, other]) {
-        const store = path.join(state, "openspec-delivery", "wiki-" + digest(target).slice(0, 12));
+        const store = path.join(state, "openspec-delivery", "wiki-" + digest(nativePathKey(target)).slice(0, 12));
         await mkdir(store, { recursive: true, mode: 0o700 });
         privateFixtureDirectory(store);
         if (target === vault) await write(store, "wave-train.pause", "");
@@ -2291,6 +2292,31 @@ async function testContext(t) {
     });
     await write(vault, now, brief("alpha"));
     await write(vault, "projects/wiki/briefs/now/" + exampleId + ".md", brief("wiki").replace(goal, "foreign-sentinel\n"));
+    await t.test("all-project view and reconcile isolate unavailable wiki telemetry", async () => {
+      const { reconcile } = await loadWiki("wiki");
+      const original = await read(vault, privateNote);
+      const foreign = process.platform === "win32" ? "records_root_linux" : "records_root_win32";
+      const other = await scratch(t);
+      const alpha = { project_key: "alpha", project_path: "projects/alpha", repository: "team/alpha", repository_root: repo };
+      try {
+        for (const pin of [{ [foreign]: other }, { records_root: other }]) {
+          const rows = [alpha, { project_key: "wiki", ...pin }];
+          await write(vault, privateNote, "---\nprojects: " + JSON.stringify(rows) + "\n---\n");
+          const view = (...args) => run(process.execPath, [script, "view", "--root", vault,
+            "--records-root", records, ...args], { env, stdio: "pipe" });
+          const output = view();
+          assert.match(output, /# alpha/);
+          assert.match(output, /wiki runtime unavailable/);
+          assert.ok(!output.includes(other));
+          assert.throws(() => view("--project", "wiki"));
+          const result = reconcile(vault, { recordsRoot: records });
+          assert.ok(result.messages.includes("wiki runtime unavailable"));
+          assert.ok(result.messages.some(message => message.includes("alpha")));
+          assert.ok(!JSON.stringify(result).includes(other));
+          assert.throws(() => reconcile(vault, { project: "wiki", recordsRoot: records }));
+        }
+      } finally { await write(vault, privateNote, original); }
+    });
     appendFileSync(path.join(vault, privateNote), "\nprivate-sentinel\n");
     run(process.execPath, [script, "local-config", "set", "roles.driver.model", "sample-1"]);
     await write(records, "wave-train.pause", "");

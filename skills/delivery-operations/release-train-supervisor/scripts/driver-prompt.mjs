@@ -340,6 +340,7 @@ function wikiAbsence(vault, brief, records, legacy, config, explicit, structural
       const names = new Set(readdirSync(dir));
       for (const name of names) {
         const file = path.join(dir, name);
+        if (process.platform !== "win32") verify(lstatSync(file).mode & 0o444);
         if (collection === "decisions") {
           absent(name !== id + ".json");
           const decision = readPrivateJson(file, 65536);
@@ -382,11 +383,11 @@ function wikiAbsence(vault, brief, records, legacy, config, explicit, structural
       }
     }
     verify(analyses.every(digest => snapshots.has(digest)));
-    if (!structural) verify(pinned && root === records, "Unverified records binding");
+    if (!structural && root === records) verify(pinned, "Unverified records binding");
   }
 }
 
-function wikiHeader(file, privateNote = false) {
+function wikiHeader(file, privateNote = false, brief = false) {
   const bytes = readBytes(file, 1024 * 1024);
   const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
@@ -396,6 +397,13 @@ function wikiHeader(file, privateNote = false) {
   let section;
   for (const line of header[1].split(/\r?\n/)) {
     const field = /^(  - |    |)([a-z_0-9]+):\s*(.*)$/.exec(line);
+    if (brief) {
+      if (!line.trim() || /^ *#/.test(line)) continue;
+      if (fields[section] === "" && /^ *- +\S/.test(line)) continue;
+      if (section === "custom_review_gates" && /^ +[a-z0-9_]+: +\S/.test(line)) continue;
+      need(field && !field[1] && /^[a-z_0-9]+:(?:[ \t]|$)/.test(line) &&
+        !/[\p{Zl}\p{Zp}\x00-\x08\x0b-\x1f]/u.test(line), "Malformed wiki brief");
+    }
     if (!field && !privateNote) {
       need(!/^\s*(?:intake[-_]|source_ref|github_issue|project_key|type|repo(?:sitory)?)\b/.test(line),
         "Ambiguous wiki identity");
@@ -435,14 +443,79 @@ function wikiHeader(file, privateNote = false) {
   return fields;
 }
 
+export function nativePathKey(value, paths = path) {
+  const canonical = paths.resolve(value);
+  return paths === path.win32 ? canonical.replace(/^[a-z](?=:)/,(drive)=>drive.toUpperCase()) : canonical;
+}
+
+function validRecordsRoot(value, paths = path) {
+  return typeof value === "string" && paths.isAbsolute(value) && !/[\p{Cc}`]/u.test(value) &&
+    (paths !== path.win32 || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(value)) &&
+    !value.split(paths === path.win32 ? /[\\/]/ : "/").some(part => part === "." || part === "..");
+}
+
+// Mirrored in both portable packages. Compare identity before checking link custody.
+function recordsIdentity(value, paths) {
+  const resolved = paths.resolve(value);
+  return paths === path && lstatSync(resolved, { throwIfNoEntry: false })
+    ? nativePathKey(realpathSync.native(resolved), paths) : nativePathKey(resolved, paths);
+}
+
+function checkWikiBinding(row, repository, vault, paths, platform) {
+  function check(ok) {
+    if (!ok) throw new Error("Invalid wiki self-binding");
+  }
+  const fields = ["project_key", "project_path", "repository", "repository_host", "hermes_profile",
+    "openspec_store", "trusted_lifecycle_sha256", "lifecycle_policy"];
+  const active = name => row[Object.hasOwn(row, name + "_" + platform) ? name + "_" + platform : name];
+  check(row.project_path === "projects/wiki" && typeof repository === "string" &&
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) && row.repository === repository);
+  for (const [key, value] of Object.entries(row)) {
+    if (fields.includes(key)) continue;
+    check(/^(repository_root|openspec_store_root|records_root)(?:_linux|_darwin|_win32)?$/.test(key));
+    if (!key.startsWith("records_root")) check(typeof value === "string" && value.trim());
+  }
+  if ("repository_host" in row) {
+    const host = row.repository_host;
+    check(typeof host === "string" && host.length <= 253 &&
+      host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)));
+  }
+  if ("hermes_profile" in row) check(typeof row.hermes_profile === "string" &&
+    /^[a-z0-9][a-z0-9_-]{0,63}$/.test(row.hermes_profile) && row.hermes_profile !== "default");
+  if ("openspec_store" in row) check(typeof row.openspec_store === "string" &&
+    row.openspec_store.length <= 128 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.openspec_store));
+  const repo = active("repository_root");
+  const store = active("openspec_store_root");
+  const roots = [vault];
+  for (const root of store === undefined ? [repo] : [repo, store]) {
+    check(validRecordsRoot(root, paths) && paths.resolve(root) === root);
+    for (const parent of roots) {
+      for (const relative of [paths.relative(parent, root), paths.relative(root, parent)]) {
+        check(paths.isAbsolute(relative) || relative.split(paths.sep)[0] === "..");
+      }
+    }
+    if (platform === process.platform) {
+      let current = paths.parse(root).root;
+      for (const part of root.slice(current.length).split(paths.sep)) {
+        current = paths.join(current, part);
+        const info = lstatSync(current, { throwIfNoEntry: false });
+        if (!info && root === store) break;
+        check(info?.isDirectory());
+      }
+      if (root === repo) check(nativePathKey(realpathSync.native(root)) === nativePathKey(root));
+    }
+    roots.push(root);
+  }
+}
+
 function wikiRoot(sources, fallback, kind) {
   const values = sources.filter(value => value !== undefined);
   const paths = (values.length ? values : [fallback]).map(value => {
-    need(typeof value === "string" && path.isAbsolute(value) && !control.test(value) && !value.includes("\x60") &&
-      path.normalize(value) === value, "Invalid admission root");
-    return optionalDirectory(value) ? realpathSync.native(value) : value;
+    need(validRecordsRoot(value) && path.normalize(value) === value, "Invalid admission root");
+    return recordsIdentity(value, path);
   });
-  need(paths.every(value => !path.relative(paths[0], value)), kind + "-root-ambiguous");
+  need(paths.every(value => paths[0] === value), kind + "-root-ambiguous");
+  for (const value of values.length ? values : [fallback]) optionalDirectory(value);
   return paths[0];
 }
 
@@ -469,12 +542,9 @@ function wikiStores(options, state, config) {
     const keys = Object.keys(row);
     const recordsOnly = keys.some(name => name.startsWith("records_root")) &&
       keys.every(name => /^(project_key|project_path|records_root(?:_linux|_win32|_darwin)?)$/.test(name));
-    const checkout = row["repository_root_" + process.platform] ?? row.repository_root;
-    need(recordsOnly || (row.repository && row.project_path === "projects/wiki" && path.isAbsolute(checkout ?? "")),
-      "Invalid wiki self-binding");
+    if (recordsOnly) need([undefined, "projects/wiki"].includes(row.project_path), "Invalid wiki self-binding");
+    else checkWikiBinding(row, profile.repo ?? profile.repository, vault, path, process.platform);
   }
-  need([undefined, "projects/wiki"].includes(row.project_path) &&
-    (!row.repository || row.repository === (profile.repo ?? profile.repository)), "Invalid wiki binding");
   const env = process.env;
   const explicit = [options.recordsRoot, admission?.recordsRoot, env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT];
   for (const [source, key] of [[row, "records_root"], [settings, "wiki_records_root"]]) {
@@ -488,7 +558,7 @@ function wikiStores(options, state, config) {
   const supplied = explicit.some(value => value !== undefined);
   const id = settings.vault_id;
   need(supplied || id === undefined || (typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id)), "Invalid vault_id");
-  const seed = id === undefined ? vault : "wiki-vault-id\0" + id;
+  const seed = id === undefined ? nativePathKey(vault) : "wiki-vault-id\0" + id;
   const key = "wiki-" + createHash("sha256").update(seed).digest("hex").slice(0, 12);
   const xdg = env.XDG_STATE_HOME;
   const useXdg = xdg && path.isAbsolute(xdg);
@@ -498,21 +568,35 @@ function wikiStores(options, state, config) {
   const fallback = path.join(env.XDG_CONFIG_HOME ?? config, "openspec-delivery", "wiki");
   const configRoot = wikiRoot([options.configRoot, admission?.configRoot, env.OPENSPEC_DELIVERY_CONFIG_ROOT,
     env.XDG_CONFIG_HOME === undefined ? undefined : fallback], fallback, "config");
+  let found = false;
   let signal = false;
   const brief = { ...options.brief, change_id: change };
   for (const lane of ["now", "next", "later", "parked", "contributed"]) {
     const dir = path.join(vault, "projects/wiki/briefs", lane);
     const file = path.join(dir, change + ".md");
     if (!optionalDirectory(dir) || !lstatSync(file, { throwIfNoEntry: false })) continue;
-    const data = wikiHeader(file);
-    need(data.change_id === change, "Unverified wiki brief");
+    const data = wikiHeader(file, false, true);
+    need(!found && lane !== "contributed" && data.type === "brief" && data.project === "wiki" &&
+      data.change_id === change && data.slug === change.slice(0, -27) && data.lane === lane &&
+      !["shipped", "contributed"].includes(data.status), "Unverified wiki brief");
+    found = true;
+    for (const key of ["type", "project", "change_id", "slug", "lane"]) {
+      need(options.brief?.[key] === undefined || options.brief[key] === data[key], "Conflicting wiki identity");
+    }
+    if (data.source_ref !== undefined) need(typeof data.source_ref === "string" &&
+      data.source_ref !== "null" && /^[A-Za-z0-9][A-Za-z0-9._:#/-]{0,255}$/.test(data.source_ref),
+      "Invalid wiki source");
+    if (data.github_issue !== undefined) need(typeof data.github_issue === "string" &&
+      /^(?:null|(?:https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/)?[1-9]\d*)$/.test(data.github_issue),
+      "Invalid wiki issue");
     signal ||= intakeMarkers(data);
     for (const name of ["source_ref", "github_issue"]) {
+      need(brief[name] === undefined || String(brief[name]) === data[name], "Conflicting wiki source");
       if (data[name] === undefined) continue;
-      need(brief[name] === undefined || brief[name] === data[name], "Conflicting wiki source");
       brief[name] = data[name];
     }
   }
+  need(found, "Missing active wiki brief");
   if (!admission) wikiAbsence(vault, brief, records, store("wiki"), configRoot, supplied);
   return { signal, roots: admission ? [records] : [], configRoot };
 }

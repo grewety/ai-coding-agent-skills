@@ -410,7 +410,13 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
     }
     if (command === "view") {
       const targets = values.project ? [values.project] : projectNames(root);
-      return console.log(targets.map(project => renderView(root, project, runtimeRoot(root, project, recordsRoot()))).join("\n\n"));
+      return console.log(targets.map(project => {
+        try { return renderView(root, project, runtimeRoot(root, project, recordsRoot())); }
+        catch (error) {
+          if (values.project || project !== "wiki") throw error;
+          return renderView(root, project) + "\nwiki runtime unavailable";
+        }
+      }).join("\n\n"));
     }
     if (command === "recap") return console.log(renderRecap(root, { ...values, maxChars: values["max-chars"] }));
     if (command === "reconcile") {
@@ -580,14 +586,25 @@ export function reconcile(root, options = {}) {
     if (invalidProjects.includes(project)) continue;
     const shared = inventory.get(project);
     const active = shared.filter(selected);
-    for (const { data } of active) {
-      const observation = readRuntime(runtimeRoot(root, project, options.recordsRoot), project, data.change_id);
-      if (!observation) continue;
-      runtime[data.change_id] = observation;
-      messages.push(`${project} runtime ${data.change_id}: ${JSON.stringify(observation)}`);
+    const observations = Object.create(null);
+    try {
+      const records = runtimeRoot(root, project, options.recordsRoot);
+      for (const { data } of active) {
+        const observation = readRuntime(records, project, data.change_id);
+        if (observation) observations[data.change_id] = observation;
+      }
+    } catch (error) {
+      if (project !== "wiki" || options.project === "wiki") throw error;
+      messages.push("wiki runtime unavailable");
+      drift = pending = true;
+      online = "incomplete";
+    }
+    for (const [id, observation] of Object.entries(observations)) {
+      runtime[id] = observation;
+      messages.push(`${project} runtime ${id}: ${JSON.stringify(observation)}`);
     }
     if (self && project === "wiki") continue;
-    const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped, bindings, unresolvedSelection, runtime });
+    const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped, bindings, unresolvedSelection, runtime: observations });
     if (projectResult.drift) drift = true;
     if (projectResult.pending) pending = true;
     if (projectResult.online !== "verified") online = "incomplete";

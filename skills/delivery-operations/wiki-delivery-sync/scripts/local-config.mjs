@@ -59,6 +59,60 @@ export function recordsOnly(row) {
     Object.keys(row).every(key => ["project_key", "project_path"].includes(key) || rootKey.exec(key)?.[1] === "records_root");
 }
 
+// Mirrored in both portable packages. Compare identity before checking link custody.
+function recordsIdentity(value, paths) {
+  const resolved = paths.resolve(value);
+  return paths === path && lstatSync(resolved, { throwIfNoEntry: false })
+    ? nativePathKey(realpathSync.native(resolved), paths) : nativePathKey(resolved, paths);
+}
+
+function checkWikiBinding(row, repository, vault, paths, platform) {
+  function check(ok) {
+    if (!ok) throw new Error("Invalid wiki self-binding");
+  }
+  const fields = ["project_key", "project_path", "repository", "repository_host", "hermes_profile",
+    "openspec_store", "trusted_lifecycle_sha256", "lifecycle_policy"];
+  const active = name => row[Object.hasOwn(row, name + "_" + platform) ? name + "_" + platform : name];
+  check(row.project_path === "projects/wiki" && typeof repository === "string" &&
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) && row.repository === repository);
+  for (const [key, value] of Object.entries(row)) {
+    if (fields.includes(key)) continue;
+    check(/^(repository_root|openspec_store_root|records_root)(?:_linux|_darwin|_win32)?$/.test(key));
+    if (!key.startsWith("records_root")) check(typeof value === "string" && value.trim());
+  }
+  if ("repository_host" in row) {
+    const host = row.repository_host;
+    check(typeof host === "string" && host.length <= 253 &&
+      host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)));
+  }
+  if ("hermes_profile" in row) check(typeof row.hermes_profile === "string" &&
+    /^[a-z0-9][a-z0-9_-]{0,63}$/.test(row.hermes_profile) && row.hermes_profile !== "default");
+  if ("openspec_store" in row) check(typeof row.openspec_store === "string" &&
+    row.openspec_store.length <= 128 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.openspec_store));
+  const repo = active("repository_root");
+  const store = active("openspec_store_root");
+  const roots = [vault];
+  for (const root of store === undefined ? [repo] : [repo, store]) {
+    check(validRecordsRoot(root, paths) && paths.resolve(root) === root);
+    for (const parent of roots) {
+      for (const relative of [paths.relative(parent, root), paths.relative(root, parent)]) {
+        check(paths.isAbsolute(relative) || relative.split(paths.sep)[0] === "..");
+      }
+    }
+    if (platform === process.platform) {
+      let current = paths.parse(root).root;
+      for (const part of root.slice(current.length).split(paths.sep)) {
+        current = paths.join(current, part);
+        const info = lstatSync(current, { throwIfNoEntry: false });
+        if (!info && root === store) break;
+        check(info?.isDirectory());
+      }
+      if (root === repo) check(nativePathKey(realpathSync.native(root)) === nativePathKey(root));
+    }
+    roots.push(root);
+  }
+}
+
 function nativeContext() {
   return { paths: path, platform: process.platform, windows: process.platform === "win32",
     home: homedir(), absolute: validRecordsRoot, get: key => process.env[key] };
@@ -78,7 +132,7 @@ export function selfRecords(vault, profile, declarations, settings, context = na
   requireValid(rows.length <= 1);
   const row = rows[0] ?? {};
   if (rows.length && !recordsOnly(row)) {
-    requireValid(row.project_path === "projects/wiki" && repository && row.repository === repository);
+    checkWikiBinding(row, repository, vault, paths, platform);
   }
   const legacy = stateRoot("wiki", context);
   const valid = value => validRecordsRoot(value, paths);
@@ -94,8 +148,11 @@ export function selfRecords(vault, profile, declarations, settings, context = na
   }
   if (selected.length) {
     requireValid(selected.every(value => valid(value) && paths.normalize(value) === value));
-    const roots = selected.map(value => paths.normalize(value));
-    if (roots.some(value => paths.relative(roots[0], value))) throw new Error("records-root-ambiguous");
+    const roots = selected.map(value => recordsIdentity(value, paths));
+    if (roots.some(value => value !== roots[0])) throw new Error("records-root-ambiguous");
+    if (platform === process.platform) for (const value of selected) {
+      assertUnlinkedPath(value, paths, file => lstatSync(file, { throwIfNoEntry: false }) ?? { isSymbolicLink: () => false });
+    }
     return { root: roots[0], legacy, provenance: "explicit" };
   }
   const id = settings.vault_id;

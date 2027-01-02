@@ -842,7 +842,8 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     const calls = [];
     const row = { project_key: "web", project_path: "projects/web", repository: "team/alpha", repository_root: repo };
     const configure = (entry, body = "") => writeFile(local, `---\nprojects: ${JSON.stringify([entry])}\n---\n${body}`);
-    const observe = hermesProject => envProbe(vault, {
+    const observe = (hermesProject, preview = {}) => envProbe(vault, {
+      ...preview,
       env: { PATH: root }, home: root, hermesProject, baseline: () => ({}), wikiCheck: () => [],
       command(file, args) {
         if (file === binary("git")) return { status: 0, stdout: "" };
@@ -868,6 +869,31 @@ fixtureTest("env-probe preserves private YAML and projects only allowed host con
     await configure(collision, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");
     assert.deepEqual(observe().projects.map(p => p.hermesSupervisor.status), ["fail"]);
     assert.ok(calls.every(args => args[0] === "--version"));
+    const store = path.join(root, "store");
+    await mkdir(path.join(store, ".openspec-store"), { recursive: true });
+    await writeFile(path.join(store, ".openspec-store/store.yaml"), "id: wiki-plan\n");
+    await mkdir(path.join(vault, "projects/wiki"), { recursive: true });
+    await writeFile(path.join(vault, "projects/wiki/PROJECT.md"),
+      "---\ntype: project\nrepo: team/alpha\nnext_promotion_policy: after-wave\n---\n");
+    for (const preview of [true, false]) {
+      await configure({ ...collision, hermes_profile: "vault-lead", records_root: root,
+        ...(!preview && { openspec_store: "wiki-plan", openspec_store_root: store }) });
+      const report = observe(undefined, { project: "wiki",
+        ...(preview && { openspecStore: "wiki-plan", openspecStoreRoot: store }) });
+      const rows = JSON.parse(JSON.stringify(report)).projects;
+      assert.equal(rows.length, 1);
+      const [self] = rows;
+      assert.equal(self.repository_root, vault);
+      assert.equal(self.repository, row.repository);
+      assert.equal(self.nextPromotionPolicy, "after-wave");
+      assert.equal(self.hermes_profile, "vault-lead");
+      assert.equal(self.recordsRoot, root);
+      assert.equal(self.recordsProvenance, "explicit");
+      assert.equal(self.openspec_store, "wiki-plan");
+      assert.equal(self.openspec_store_root, store);
+      assert.equal(self.openspecStoreId, "wiki-plan");
+      assert.equal(self.openspecStoreRoot, store);
+    }
     await configure(row);
     assert.equal(observe("web").projects[1].hermesSupervisor.profile, "alpha-supervisor");
     await configure({ ...row, hermes_profile: "wrong" }, "## Async Decision Gate & Orchestrator\n- wiki: vault-lead");

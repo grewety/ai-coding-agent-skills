@@ -21,7 +21,7 @@ test("wiki records agree across private identities, canonical vaults and isolate
   const installed = await scratch(t);
   cpSync(new URL("release-train-supervisor/scripts", skills), installed, { recursive: true });
   const { pathToFileURL } = await import("node:url");
-  const { verifyPlanningTransport } = await import(pathToFileURL(path.join(installed, "driver-prompt.mjs")));
+  const { nativePathKey: supervisorKey, verifyPlanningTransport } = await import(pathToFileURL(path.join(installed, "driver-prompt.mjs")));
   const original = process.env;
   const home = privateFixtureDirectory(await scratch(t));
   process.env = { ...original, XDG_STATE_HOME: home, XDG_CONFIG_HOME: path.join(home, "cfg") };
@@ -43,7 +43,71 @@ test("wiki records agree across private identities, canonical vaults and isolate
   });
   assert.throws(() => dispatch({ vault: undefined }), /vault/);
   assert.throws(() => dispatch({ vault: home }));
-  assert.equal(wikiRecords(vault).root, path.join(base, "wiki-" + sha256(vault).slice(0, 12)));
+  const { nativePathKey } = await loadWiki("lib");
+  assert.equal(wikiRecords(vault).root, path.join(base, "wiki-" + sha256(nativePathKey(vault)).slice(0, 12)));
+  const vector = win("c:/Users/Alice");
+  for (const key of [nativePathKey, supervisorKey]) {
+    assert.equal(key(vector, path.win32), win("C:/Users/Alice"));
+    assert.equal(sha256(key(vector, path.win32)).slice(0, 12), "b75f6c27cdd2");
+  }
+  assert.throws(() => dispatch(), /Missing active/);
+  const laneFile = lane => {
+    const dir = path.join(vault, "projects/wiki/briefs", lane);
+    mkdirSync(dir, { recursive: true });
+    return path.join(dir, exampleId + ".md");
+  };
+  const header = "---\ntype: brief\nproject: wiki\nslug: pin-note\nchange_id: " + exampleId + "\nlane: now\nstatus: brief\n";
+  for (const invalid of [header.replace("wiki", "other"), header.replace("now", "later"),
+    header.replace(exampleId, "another"), header + "source_ref: \n", header + "github_issue: invalid\n",
+    header + "project: wiki\n", header + "broken\n"]) {
+    writeFileSync(laneFile("now"), invalid + "---\n");
+    assert.throws(() => dispatch());
+  }
+  writeFileSync(laneFile("now"), header + "---\n");
+  dispatch();
+  const wrong = await scratch(t);
+  mkdirSync(path.join(wrong, "projects/wiki"), { recursive: true });
+  writeFileSync(path.join(wrong, "projects/wiki/PROJECT.md"), "---\ntype: project\n---\n");
+  assert.throws(() => dispatch({ vault: wrong }), /Missing active/);
+  writeFileSync(laneFile("next"), header.replace("now", "next") + "---\n");
+  assert.throws(() => dispatch(), /Unverified wiki brief/);
+  rmSync(laneFile("next"));
+  const link = path.join(home, "linked-records");
+  symlinkSync(explicit, link, process.platform === "win32" ? "junction" : "dir");
+  const bind = row => local("projects: " + JSON.stringify(row ? [{ project_key: "wiki", ...row }] : []));
+  for (const pair of ["row-cli", "row-env", "cli-env"]) {
+    for (const second of [explicit + path.sep, link, home]) {
+      bind(pair.startsWith("row") ? { records_root: explicit } : null);
+      const recordsRoot = pair === "row-cli" ? second : pair === "cli-env" ? explicit : undefined;
+      if (pair.endsWith("env")) process.env.RECORDS_ROOT = second;
+      for (const resolve of [() => wikiRecords(vault, recordsRoot), () => dispatch({ recordsRoot })]) {
+        if (second === home) assert.throws(resolve, /records-root-ambiguous/);
+        else if (second === link) assert.throws(resolve, /Symbolic link|Unverified records ancestor/);
+        else resolve();
+      }
+      delete process.env.RECORDS_ROOT;
+    }
+  }
+  const { fleetStatus } = await loadWiki("wiki-fleet-status");
+  mkdirSync(path.join(vault, "scripts"));
+  writeFileSync(path.join(vault, "scripts/wiki.mjs"), "");
+  writeFileSync(profile, "---\ntype: project\nrepo: team/self\n---\n");
+  const full = { repository: "team/self", project_path: "projects/wiki", repository_root: wrong, records_root: explicit };
+  const observe = () => fleetStatus(["--vault", vault]).wikis[0]?.projects[0]?.inbox.pending_notes;
+  bind(full);
+  assert.equal(wikiRecords(vault).root, explicit);
+  dispatch();
+  assert.equal(observe(), 0);
+  for (const invalid of [{ repository_root: vault }, { repository_root: undefined }, { repository_root: link },
+    { repository_root: "relative" }, { repository_root: path.join(home, "missing") },
+    { repository_root: undefined, [process.platform === "win32" ? "repository_root_linux" : "repository_root_win32"]: wrong },
+    { project_path: "projects/other" }, { repository: "team/other" }, { hermes_profile: "default" }, { extra: "unsupported" }]) {
+    bind({ ...full, ...invalid });
+    assert.throws(() => wikiRecords(vault));
+    assert.throws(() => dispatch());
+    assert.equal(observe() ?? null, null);
+  }
+  bind(null);
   const alias = path.join(home, "alias");
   symlinkSync(vault, alias, process.platform === "win32" ? "junction" : "dir");
   assert.deepEqual(wikiRecords(alias), wikiRecords(vault));
@@ -88,8 +152,26 @@ test("wiki records agree across private identities, canonical vaults and isolate
   assert.throws(() => legacyAbsence(vault, "wiki", brief, {}), /Missing intake markers/);
   const other = "other-" + exampleId.slice(-26);
   writeFileSync(file, JSON.stringify({ project: "wiki", change_id: other, status: "revoked", source_ref: "report" }));
-  renameSync(file, path.join(path.dirname(file), other + ".json"));
+  const unrelated = path.join(path.dirname(file), other + ".json");
+  renameSync(file, unrelated);
+  dispatch();
+  legacyAbsence(vault, "wiki", brief, {});
+  const previous = readFileSync(unrelated);
+  writeFileSync(unrelated, "{");
+  assert.throws(() => dispatch());
+  assert.throws(() => legacyAbsence(vault, "wiki", brief, {}));
+  writeFileSync(unrelated, previous);
+  if (process.platform !== "win32") {
+    chmodSync(unrelated, 0);
+    try {
+      assert.throws(() => dispatch());
+      assert.throws(() => legacyAbsence(vault, "wiki", brief, {}));
+    } finally { chmodSync(unrelated, 0o600); }
+  }
+  writeFileSync(laneFile("now"), header + "source_ref: report\n---\n");
+  assert.throws(() => dispatch({ brief: { source_ref: "different" } }), /Conflicting wiki source/);
   assert.throws(() => dispatch({ brief: { source_ref: "report" } }), /Missing intake markers/);
+  writeFileSync(laneFile("now"), header + "---\n");
   assert.throws(() => legacyAbsence(vault, "wiki", { ...brief, source_ref: "report" }, {}), /Missing intake markers/);
   local("projects: " + JSON.stringify([{ project_key: "wiki", records_root: legacy }]));
   assert.equal(admissionRoots("wiki", {}, vault).recordsRoot, legacy);
