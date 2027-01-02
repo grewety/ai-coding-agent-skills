@@ -571,6 +571,15 @@ function phaseBrief(batch, slot, proof, vault) {
   return prompt;
 }
 
+function occupiesDestination(destination, cwd) {
+  // Checkout already verified the canonical destination or its parent for a new tree.
+  function inside(directory) {
+    const relative = path.relative(destination, directory);
+    return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+  }
+  return inside(cwd) || (present(cwd) && inside(realpathSync.native(cwd)));
+}
+
 function inspectSlot(batch, slot, state, selected, running) {
   const { observed, vault } = selected;
   const { change_id: change, destination } = slot;
@@ -636,7 +645,7 @@ function inspectSlot(batch, slot, state, selected, running) {
   }
   if (!running?.record) {
     need(proof.unoccupied === true && !rows.some(row => row.name === change ||
-      path.relative(destination, row.cwd) === "" || row.labels?.change_id === change), "Occupied slot");
+      occupiesDestination(destination, row.cwd) || row.labels?.change_id === change), "Occupied slot");
   } else {
     need(equal(privateEvidence(path.join(directory, "launch.json")), running.record), "Launch changed");
     verifySession(batch, slot, running.record, workspace);

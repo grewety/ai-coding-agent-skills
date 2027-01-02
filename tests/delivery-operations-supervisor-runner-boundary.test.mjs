@@ -699,6 +699,8 @@ async function checkCoreBatch(t) {
   const history = [
     "Plan frozen. Waiting for the Supervisor to approve the plan.",
     "Checkpoint written. Awaiting operator confirmation before finish.",
+    "1. Approve the plan",
+    "Approve the plan?",
   ].join("\n");
   const readyScreen = "› Implement a feature\n" + footer;
   for (const [agent, composer, marker, prompts] of [
@@ -713,12 +715,18 @@ async function checkCoreBatch(t) {
       assert.equal(coreScreenReady("Would you like to review the trusted folder?\n" + idle, marker), true);
       assert.equal(coreScreenReady("❯ Would you like to proceed?\n" + marker, marker), false);
       assert.equal(coreScreenReady("Trust this folder?\n" + "old output\n".repeat(100) + idle, marker), true);
-      for (const unknown of ["", "Ready", "Loading…", idle + "unknown", "Esc to interrupt\n" + idle]) {
+      for (const unknown of ["", "Ready", "Loading…", idle + "unknown"]) {
         assert.equal(coreScreenReady(unknown, marker), false);
       }
-      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm", "1. Yes, proceed", "[y/n]"]) {
+      for (const prompt of [...prompts, "Allow once", "Press Enter to confirm"]) {
         assert.equal(coreScreenReady(prompt + "\n" + idle, marker), false);
       }
+      for (const option of ["1. Yes, proceed", "Approve the plan?", "Confirm?", "[y/n]", "Esc to interrupt"]) {
+        assert.equal(coreScreenReady(option + "\n" + idle, marker), true);
+        assert.equal(coreScreenReady(option + "\n" + marker, marker), false);
+        assert.equal(coreScreenReady(composer + "\n" + option + "\n" + marker, marker), false);
+      }
+      assert.equal(coreScreenReady("❯ 1. Approve the plan\n2. No\n" + marker, marker), false);
     });
   }
   const home = privateFixtureDirectory(await scratch(t));
@@ -929,6 +937,12 @@ async function checkCoreBatch(t) {
   assert.equal(trees.size, priorTrees);
   assert.equal(fs.existsSync(path.join(root, "waves", wave_id)), false);
   last.literal_limit = 500;
+  terminals.push({ address: "t99", state: "live", cwd: path.join(slots[1].destination, "src") });
+  const occupied = await launch();
+  assert.equal(occupied.slots[1].reason_code, "custody");
+  assert.equal(trees.size, priorTrees);
+  assert.equal(sends.length, 0);
+  terminals.pop();
   startup = 1;
   interrupt = true;
   const partial = await launch();

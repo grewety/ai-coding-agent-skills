@@ -25,7 +25,7 @@ A synthetic launch request follows. Replace all example identities and paths. Su
 }
 ```
 
-For grants replace `branch` and `brief` with `decision`, `checkpoint` and `session`, the absolute paths to `operator-decision.json`, `driver-handover.json` and `launch.json` in the direct per-change records directory. See [decision publication](handover.md#supervisor-decision) and [wave accounting](wave-train.md#core-wave-accounting).
+For `--batch-grant`, reuse the original `wave_id` from each slot’s `launch.json`. A mismatch puts the batch on hold with reason `custody`. Replace `branch` and `brief` with `decision`, `checkpoint` and `session`, the absolute paths to `operator-decision.json`, `driver-handover.json` and `launch.json` in the direct per-change records directory. See [decision publication](handover.md#supervisor-decision) and [wave accounting](wave-train.md#core-wave-accounting).
 
 ### Host qualification
 

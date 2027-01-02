@@ -23,20 +23,23 @@ export function coreScreenReady(text, marker) {
   // Only inspect the bottom prompt and adjacent menu rows. Checkpoint prose is transcript history.
   const prompt = lines.slice(-6).map(line => line.replace(/^[\s│┃]+/u, "").trimEnd());
   const composer = prompt.findLastIndex(line => /^[›❯>]/u.test(line));
-  const dialogs = [
+  const modalHeaders = [
     /^(?:do you trust|i trust|yes,? i trust|workspace trust|trust and continue|untrusted)\b/i,
     /^trust\b.{0,100}\b(?:folder|directory|workspace|files?|project|repository|authors?|contents?)\b/i,
     /^(?:permission required|grant permission|requesting permission|confirmation required)\b/i,
-    /^(?:confirm|approve|decline)(?:$|[?:]|\s+.*\?)/i,
     /^(?:allow (?:once|always|this)|always allow|press enter to (?:confirm|proceed))\b/i,
     /^allow\b.*\?/i,
+  ];
+  const activeControls = [
+    /^(?:confirm|approve|decline)(?:$|[?:]|\s+.*\?)/i,
+    /^(?:would you like to|do you want to)\b.*\?/i,
     /^\d+[.)]\s*(?:yes|no|allow|deny|approve|decline|confirm|trust)\b/i,
     /\by\s*\/\s*n\b|\besc to (?:interrupt|cancel)\b/i,
   ];
   return !prompt.some((row, index) => {
     const line = row.replace(/^[›❯>]\s*/u, "");
-    if (index >= composer && /^(?:would you like to|do you want to)\b.*\?/i.test(line)) return true;
-    return dialogs.some(pattern => pattern.test(line));
+    return modalHeaders.some(pattern => pattern.test(line)) ||
+      (index >= composer && activeControls.some(pattern => pattern.test(line)));
   });
 }
 
