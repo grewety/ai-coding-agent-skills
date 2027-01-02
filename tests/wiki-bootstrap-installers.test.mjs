@@ -1,3 +1,4 @@
+import { privateFixtureDirectory } from "./delivery-operations-fixture.mjs";
 import { configureFixtureGit } from "./git-fixture-maintenance.mjs";
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -281,6 +282,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   if (!isWindows) assert.ok((await lstat(path.join(root, "packages/delivery-wiki-cli/bin/delivery-wiki.mjs"))).mode & 0o111);
   const pack = await npm(["pack", "./packages/delivery-wiki-cli", "--offline", "--pack-destination", scratch], { env, cwd: root });
   const tarball = pack.stdout.trim().split("\n").at(-1);
+  privateFixtureDirectory(scratch);
   const consumer = path.join(scratch, "consumer");
   await mkdir(consumer);
   await npm(["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", path.join(scratch, tarball)], { env, cwd: consumer });
@@ -290,7 +292,7 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
     run("cmd.exe", ["/d", "/c", shim, ...args], { env: { ...env, PATH: bin + path.delimiter + env.PATH }, cwd: consumer }) :
     run(shim, args, { env, cwd: consumer });
   assert.match(await readFile(path.join(consumer, "node_modules/@grewety/delivery-wiki/README.md"), "utf8"), /# `@grewety\/delivery-wiki`/);
-  assert.match((await cli("--version")).stdout, /^1\.51\.0\s*$/);
+  assert.match((await cli("--version")).stdout, /^1\.52\.0\s*$/);
   assert.match((await cli("fleet-status", "--help")).stdout, /--max-depth/);
   const snapshot = JSON.parse((await cli("fleet-status", "--vault", consumer, "--json")).stdout);
   assert.deepEqual(snapshot.wikis, []);
@@ -321,6 +323,19 @@ test("the installed npm shim matches the canonical wiki scaffold and its baselin
   assert.match((await cli("portfolio-digest", "--help")).stdout, /--period daily\|weekly/);
   const reference = await referenceVault(path.join(scratch, "canonical"), env);
   assert.match((await cli("init", "npm-vault", "--yes")).stdout, /Configuration Overview Report[\s\S]*env-probe --report/);
+  const records = path.join(scratch, "private-records");
+  await mkdir(records, { mode: 0o700 });
+  privateFixtureDirectory(records);
+  const controlArgs = ["--vault", path.join(consumer, "npm-vault"), "--project", "wiki", "--records-root", records];
+  for (const [command, action] of [["train-pause", "paused"], ["train-resume", "resumed"]]) {
+    assert.match((await cli(command, "--help")).stdout, /fleet-status does not observe/);
+    const response = await cli(command, ...controlArgs, "--json");
+    assert.equal(response.stderr, "");
+    assert.equal(response.stdout, JSON.stringify({ schema_version: 1, project: "wiki", paused: action === "paused", action }) + "\n");
+    assert.equal((await cli(command, ...controlArgs)).stdout, "wiki: already-" + action + "\n");
+    await assert.rejects(cli(command, ...controlArgs, "--private-sentinel"), error =>
+      error.code !== 0 && error.stdout === "" && error.stderr === "Train control failed.\n");
+  }
   const recordHelp = await run(process.execPath, ["scripts/wiki.mjs", "brief-review-record", "--help"],
     { cwd: path.join(consumer, "npm-vault"), env });
   assert.match(recordHelp.stdout, /brief-review-record --project .*--review-sha .*--expected-sha/);
@@ -481,10 +496,11 @@ test("prepack rejects forbidden canonical files before staging", async (t) => {
 const doctorModule = "scripts/wiki-skill-doctor.mjs";
 const lifecycleModule = "scripts/wiki-oss-pr-lifecycle.mjs";
 const contextModule = "scripts/wiki-context.mjs";
+const controlModule = "scripts/wiki-train-control.mjs";
 const pitfallsModule = "scripts/wiki-pitfalls.mjs";
 const localModule = "scripts/local-config.mjs";
 const fleetModule = "scripts/wiki-fleet-status.mjs";
-const postAdapterModules = ["scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", doctorModule, lifecycleModule, fleetModule, localModule, contextModule, pitfallsModule];
+const postAdapterModules = ["scripts/wiki-vault-lock.mjs", "scripts/wiki-bus.mjs", doctorModule, lifecycleModule, fleetModule, localModule, contextModule, pitfallsModule, controlModule];
 const adapterModule = "scripts/session-rotation-adapters.mjs";
 const markdownModule = "scripts/wiki-markdown.mjs";
 const reviewModule = "scripts/wiki-review-gates.mjs";
@@ -517,9 +533,9 @@ async function historicalStarter(t, version, additions) {
 }
 
 test("1.39.17 adds skill-doctor only at an unoccupied path and records ownership", async t => {
-  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.39.17", [doctorModule, lifecycleModule, fleetModule, localModule, contextModule, pitfallsModule]);
+  const { vault, preview, upgradeVault, runtime } = await historicalStarter(t, "1.39.17", [doctorModule, lifecycleModule, fleetModule, localModule, contextModule, pitfallsModule, controlModule]);
   const result = preview();
-  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [doctorModule, lifecycleModule, fleetModule, localModule, contextModule, pitfallsModule]);
+  assert.deepEqual(result.changes.filter(change => change.action === "create").map(change => change.path), [doctorModule, lifecycleModule, fleetModule, localModule, contextModule, pitfallsModule, controlModule]);
   upgradeVault(vault, { replaceRuntime: true, confirm: true, previewId: result.previewId });
   const bytes = await readFile(path.join(vault, doctorModule));
   assert.deepEqual(bytes, await readFile(path.join(root, skillPath, doctorModule)));

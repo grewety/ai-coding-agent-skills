@@ -160,6 +160,8 @@ Commands:
   issue-intake  Review GitHub issue approval and optionally create brief skeletons
   portfolio-digest  Render a daily or weekly Portfolio Improvement Ledger
   local-config Inspect or edit private role settings
+  train-pause Create a private Wave-Train stop marker
+  train-resume Clear verified Wave-Train stop markers
   fleet-status Observe local wikis without running vault code
   skill-doctor Grade local skill usage offline without selecting a vault
   doctor      Run local preflight; use --online to check GitHub authentication
@@ -169,7 +171,19 @@ Run "node scripts/wiki.mjs <command> --help" for detailed options and examples.
 ${memoryGuide}
 `;
 
+function controlHelp(command) {
+  return `Usage:
+  node scripts/wiki.mjs ${command} --vault <dir> --project <name> [--records-root <dir>] [--json]
+
+Pause creates wave-train.pause. Resume clears it and the verified grant marker.
+Other dispatch gates remain in force. An unbound --records-root override applies
+only to the named directory for that invocation. fleet-status does not observe
+the override. Configure the same root in _meta/local.md for fleet visibility.`;
+}
+
 export const subcommandHelp = {
+  "train-pause": controlHelp("train-pause"),
+  "train-resume": controlHelp("train-resume"),
   "issue-intake": `Usage:
   node scripts/wiki.mjs issue-intake --project <name> [--online [--pr <number> | --include-prs] | --input <json-file> | --manual | --prune-evidence] [--records-root <dir>] [--write] [--max-proposals <n>] [--json] [--root <dir>]
 

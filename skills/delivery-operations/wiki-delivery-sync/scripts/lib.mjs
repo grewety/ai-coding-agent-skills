@@ -37,7 +37,7 @@ export {
 } from "./wiki-publication-evidence.mjs";
 
 export const laneTitle = { now: "Now", next: "Next", later: "Later", parked: "Parked", contributed: "Contributed" };
-export const wikiSubcommands = ["local-config", "fleet-status", "inbox-submit", "inbox-drain", "broadcast-release", "init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim",
+export const wikiSubcommands = ["local-config", "fleet-status", "train-pause", "train-resume", "inbox-submit", "inbox-drain", "broadcast-release", "init", "project-add", "upgrade", "env-probe", "brief-new", "brief-claim",
   "brief-review-hash", "brief-review-record", "brief-audit", "brief-drop", "brief-reprioritize", "brief-move", "brief-ship", "issue-intake", "log-new", "runtime-state", "view", "context", "pitfalls", "recap", "reconcile", "overlap-check", "wave-plan", "budget-status", "circuit-record", "circuit-reset", "retro-note", "wave-recap", "heartbeat", "portfolio-digest", "skill-doctor", "doctor"];
 export const issueBodyHashPattern = /^[a-f0-9]{64}$/;
 export const pitfallsPath = "runbooks/pitfalls.md";

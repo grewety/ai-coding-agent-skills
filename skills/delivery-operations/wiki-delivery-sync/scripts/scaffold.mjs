@@ -21,7 +21,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.51.0";
+const skillVersion = "1.52.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -313,6 +313,11 @@ export function acquireScaffoldLock(root) {
   };
 }
 
+export function createPrivateMarker(root, rootIdentity, name, verify) {
+  if (!/^[a-z][a-z0-9.-]*$/.test(name)) throw new Error("Invalid marker name");
+  return createFile(root, rootIdentity, name, null, verify);
+}
+
 function createFile(root, rootIdentity, name, bytes, beforeWrite) {
   assertDirectory(root, rootIdentity);
   const parents = [[root, rootIdentity]];
@@ -327,17 +332,22 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
     parent = directory;
   }
   const target = safeTarget(root, name);
-  const mode = name.startsWith("_meta/") || name === "local.md" ? 0o600 : name.startsWith(".githooks/pre-commit") ? 0o755 : 0o644;
+  const mode = bytes === null || name.startsWith("_meta/") || name === "local.md" ? 0o600 : name.startsWith(".githooks/pre-commit") ? 0o755 : 0o644;
   let fd;
   try {
     fd = openSync(target, "wx", mode);
   } catch (error) {
+    if (bytes === null && error.code === "EEXIST") return false;
     if (error.code === "EEXIST") throw new Error(`File changed at creation: ${name}`);
     throw error;
   }
   try {
     for (const [directory, info] of parents) assertDirectory(directory, info);
     if (!sameNode(nodeInfo(target), fstatSync(fd, { bigint: true }))) throw new Error(`File changed at creation: ${name}`);
+    if (bytes === null) {
+      beforeWrite(fstatSync(fd, { bigint: true }));
+      return true;
+    }
     beforeWrite();
     writeFileSync(fd, bytes);
   } finally {

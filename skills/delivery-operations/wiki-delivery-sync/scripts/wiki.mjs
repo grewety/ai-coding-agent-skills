@@ -214,6 +214,12 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
   if (argv[0] === "context") return runContext(argv.slice(1), { localWikiNote, reconcileProject }, subcommandHelp.context);
   if (argv[0] === "pitfalls") return runPitfalls(argv.slice(1), subcommandHelp.pitfalls);
   if (argv[0] === "local-config") return runLocalConfig(argv.slice(1), acquireScaffoldLock, subcommandHelp["local-config"]);
+  if (argv[0] === "train-pause" || argv[0] === "train-resume") {
+    return import("./wiki-train-control.mjs").then(({ runTrainControl }) => runTrainControl(argv)).catch(() => {
+      console.error("Train control failed.");
+      process.exitCode = 1;
+    });
+  }
   if (argv[0] === "fleet-status") return runFleet(argv.slice(1));
   if (argv[0] === "skill-doctor") return runSkillDoctor(argv.slice(1), subcommandHelp["skill-doctor"]);
   if (["inbox-submit", "inbox-drain", "broadcast-release"].includes(argv[0]) && !argv.includes("--help")) {

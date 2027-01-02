@@ -5,7 +5,10 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os, { hostname } from "node:os";
 import path from "node:path";
-import { digest, exampleId, loadWiki, privateFixtureDirectory, retainRecap, scratch, skills, snapshotFiles } from "./delivery-operations-fixture.mjs";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { digest, exampleId, loadWiki, privateFixtureDirectory, retainRecap, scratch, skills, snapshotFiles, wikiCli } from "./delivery-operations-fixture.mjs";
 
 const join = path.join;
 const mkdir = dir => fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -55,6 +58,7 @@ export async function testFleet(t) {
   delete process.env.VAULT_STATE;
   process.env.XDG_STATE_HOME = join(root, "isolated");
   process.env.OPENSPEC_DELIVERY_RECORDS_ROOT = directory;
+  await t.test("private train controls", trainControls);
   await t.test("wiki fleet suppresses both peers before reading shared records", async t => {
     const previous = process.env.XDG_STATE_HOME;
     t.after(() => { process.env.XDG_STATE_HOME = previous; });
@@ -692,4 +696,168 @@ export async function testFleet(t) {
     assert.throws(() => rotate());
     fs.writeFileSync(target, original);
   }
+}
+
+async function trainControls(t) {
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = await scratch(t);
+  t.after(() => { process.env.XDG_STATE_HOME = previous; });
+  const { fleetStatus } = await loadWiki("wiki-fleet-status");
+  const root = privateFixtureDirectory(await scratch(t));
+  const vault = join(root, "vault");
+  const directory = join(root, "private-sentinel");
+  const local = join(vault, "_meta/local.md");
+  const marker = join(directory, "wave-train.pause");
+  const special = join(directory, "pause-train");
+  const file = join(directory, "grant.json");
+  const now = Date.now();
+  const grant = { schema_version: 1, grant_id: "train", project: "alpha", max_waves: 1, max_wall_hours: 1,
+    issued_at_ms: now - 10000, expires_at_ms: now - 5000, pause_file: "pause-train", auto_promote_loop_improvements: false };
+  mkdir(directory);
+  mkdir(join(vault, "projects/alpha/briefs/now"));
+  put(join(vault, "scripts/wiki.mjs"), "throw Error('private-sentinel')");
+  const binding = { project_key: "alpha", project_path: "projects/alpha", repository: "team/alpha" };
+  const platform = "records_root_" + process.platform;
+  const configure = rows => put(local, "---\nprojects: " + JSON.stringify(rows) + "\n---\n");
+  const configured = { ...binding, records_root: join(root, "unused"), [platform]: directory };
+  configure([configured]);
+  const args = ["--vault", vault, "--project", "alpha"];
+  const observe = () => readOnly(t, () => fleetStatus(["--vault", vault]).wikis[0].projects[0].train);
+  const call = (command, extra = [], prefix = []) => cp.spawnSync(process.execPath,
+    [...prefix, wikiCli, command, ...args, ...extra], { encoding: "utf8" });
+  function result(command, action, extra = ["--json"], prefix) {
+    const { status, stderr, stdout } = call(command, extra, prefix);
+    if (!action) {
+      assert.deepEqual([status, stdout, stderr], [1, "", "Train control failed.\n"]);
+      return;
+    }
+    const paused = command === "train-pause";
+    const line = extra.includes("--json") ? JSON.stringify({ schema_version: 1, project: args[3], paused, action }) :
+      args[3] + ": " + action;
+    assert.deepEqual([status, stdout, stderr], [0, line + "\n", ""]);
+  }
+  const pause = "train-pause", resume = "train-resume";
+  const explicit = ["--records-root", directory];
+  const fault = code => ["--import", "data:text/javascript," + encodeURIComponent(
+    "import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module';" + code + ";syncBuiltinESMExports()")];
+  for (const extra of [["--json", "--json"], ["--project", "beta"], ["--private-sentinel"],
+    ["--records-root", root], ["--records-root", directory + path.sep + "."]]) result(pause, null, extra);
+  for (const rows of [[configured, configured], [{ ...binding, records_root: null }],
+    [{ ...binding, [platform === "records_root_linux" ? "records_root_win32" : "records_root_linux"]: directory }]]) {
+    configure(rows);
+    result(pause, null, explicit);
+  }
+  assert.equal(fs.existsSync(marker), false);
+  configure([configured]);
+  mkdir(join(vault, "projects/beta/briefs/now"));
+  const peerBinding = { project_key: "beta", project_path: "projects/beta", repository: "team/beta", records_root: directory };
+  configure([configured, peerBinding]);
+  result(pause, null);
+  configure([configured]);
+  put(file, "private-sentinel");
+  put(special, "keep");
+  const redirected = join(root, "redirect");
+  fs.symlinkSync(directory, redirected, "junction");
+  configure([{ ...binding, records_root: redirected }]);
+  result(pause, null);
+  configure([configured]);
+  const independent = ["runner.lock/owner.json", "portfolio-alpha-budget.json", "pending-governance.json"];
+  for (const name of independent) put(join(directory, name), "private-sentinel");
+  result(pause, "paused", [...explicit, "--json"]);
+  assert.equal(observe().paused, true);
+  put(marker, "preserved");
+  const original = fs.statSync(marker);
+  result(pause, "already-paused", []);
+  assert.equal(fs.statSync(marker).ino, original.ino);
+  for (const bad of ["{", { ...grant, project: "beta" }, { ...grant, pause_file: "../private-sentinel" }]) {
+    put(file, bad);
+    result(resume, null);
+    assert.equal(fs.readFileSync(marker, "utf8"), "preserved");
+    assert.equal(fs.readFileSync(special, "utf8"), "keep");
+  }
+  put(file, grant);
+  const peer = join(directory, "peer");
+  fs.linkSync(special, peer);
+  result(resume, null);
+  fs.unlinkSync(peer);
+  if (process.platform !== "win32") {
+    for (const target of [directory, marker, special, file]) {
+      const mode = fs.statSync(target).mode;
+      fs.chmodSync(target, 0o755);
+      result(resume, null);
+      fs.chmodSync(target, mode);
+    }
+  }
+  fs.renameSync(special, peer);
+  fs.symlinkSync(root, special, "junction");
+  result(resume, null);
+  fs.unlinkSync(special);
+  fs.renameSync(peer, special);
+  result(resume, null, [], fault("fs.unlinkSync = () => { throw Error('private-sentinel') }"));
+  assert.equal(fs.existsSync(marker), true);
+  result(resume, null, [], fault("const unlink = fs.unlinkSync; fs.unlinkSync = p => { unlink(p); fs.appendFileSync(p.replace('pause-train','grant.json'), ' ') }"));
+  assert.equal(fs.existsSync(special), false);
+  assert.equal(fs.existsSync(marker), true);
+  put(file, grant);
+  put(special);
+  result(resume, "resumed");
+  assert.equal(observe().paused, false);
+  for (const name of independent) {
+    assert.equal(fs.readFileSync(join(directory, name), "utf8"), "private-sentinel");
+    fs.unlinkSync(join(directory, name));
+  }
+  fs.rmdirSync(join(directory, "runner.lock"));
+  assert.equal(observe().reason, "expired");
+  assert.equal(fs.readFileSync(file, "utf8"), JSON.stringify(grant));
+  result(resume, "already-resumed", []);
+  fs.unlinkSync(file);
+  put(special);
+  result(pause, "already-paused", ["--json"], fault("const open = fs.openSync; fs.openSync = (p, flags, mode) => { if (flags === 'wx') fs.closeSync(open(p, flags, mode)); return open(p, flags, mode) }"));
+  result(resume, "resumed");
+  assert.ok(fs.existsSync(special));
+  configure([{ ...binding, records_root: directory }]);
+  const concurrent = await Promise.all([1, 2].map(() => promisify(cp.execFile)(process.execPath, [wikiCli, pause, ...args])));
+  assert.deepEqual(concurrent.map(r => r.stdout).sort(), ["alpha: already-paused\n", "alpha: paused\n"]);
+  for (const response of concurrent) assert.equal(response.stderr, "");
+  put(file, { ...grant, expires_at_ms: now + 600000 });
+  result(resume, "resumed", explicit);
+  assert.equal(fs.existsSync(special), false);
+  fs.unlinkSync(file);
+  configure([]);
+  const parent = join(process.env.XDG_STATE_HOME, "openspec-delivery");
+  const fallback = join(parent, "alpha");
+  result(resume, null);
+  mkdir(parent);
+  privateFixtureDirectory(parent);
+  result(resume, "already-resumed");
+  result(pause, "paused", explicit);
+  assert.equal(observe(), null);
+  assert.ok(fs.existsSync(marker));
+  result(resume, "resumed", explicit);
+  assert.equal(fs.existsSync(fallback), false);
+  for (const mask of [0o002, 0o022, 0o077]) {
+    result(pause, "paused", ["--json"], fault("process.umask(" + mask + ")"));
+    assert.equal(observe().paused, true);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(fallback).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(join(fallback, "wave-train.pause")).mode & 0o777, 0o600);
+    }
+    result(resume, "resumed");
+    assert.equal(observe().paused, false);
+    fs.rmdirSync(fallback);
+  }
+  args[3] = "wiki";
+  put(join(vault, "projects/wiki/PROJECT.md"), "---\ntype: project\n---\n");
+  put(local, "---\nvault_id: alpha-01\nprojects: []\n---\n");
+  result(pause, "paused");
+  assert.ok(fs.existsSync(join(parent, "wiki-998b4bc20326/wave-train.pause")));
+  result(resume, "resumed");
+  configure([{ project_key: "wiki", records_root: directory }]);
+  result(pause, "paused");
+  assert.ok(fs.existsSync(marker));
+  result(resume, "resumed");
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  test("fleet observations and train controls", testFleet);
 }

@@ -69,6 +69,12 @@ npx @grewety/delivery-wiki view --root ~/delivery-wiki
 
 ## Safety Guarantees
 
+Use `train-pause` or `train-resume` with `--vault <dir> --project <name> [--records-root <dir>] [--json]` on the runner host.
+Pause creates `wave-train.pause` even with a broken grant. Resume clears the verified grant marker first, then the standard marker.
+Check fleet again after errors. Resume leaves an absent default uninitialized and preserves expiry, budgets, locks and governance.
+An unbound `--records-root` override applies only to the named directory for that invocation. `fleet-status` does not observe the override.
+Configure the same root in `_meta/local.md` for persistent fleet visibility.
+
 Fleet snapshots are private and advisory. The default search matches `*-delivery-wiki` through depth three. Inspect `diagnostics` for unavailable observations. Upgrade all readers before adding `project-add --records-root <absolute-dir>` to registration.
 
 `reconcile --change-id <id>` and `reconcile --owner <handle>` scope local Git

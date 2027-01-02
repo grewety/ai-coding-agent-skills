@@ -72,7 +72,7 @@ const publicKeyBytes = (key) => key.export({ type: "spki", format: "der" }).toSt
 
 const missingDecisionPin = "decision-records-root-required: pin grant.decisionRecordsRoot";
 
-function validatedGrant(grant) {
+export function validatedGrant(grant) {
   if (!grant || grant.schema_version !== 1 || typeof grant.grant_id !== "string" ||
       typeof grant.project !== "string" || !identifier.test(grant.grant_id) || !waveProjectKey.test(grant.project) ||
       !Number.isSafeInteger(grant.issued_at_ms) || grant.issued_at_ms < 0 ||
@@ -580,7 +580,7 @@ function matchesRealPath(file) {
 
 // A missing leaf is conclusive only under the same accessible parent.
 // Never convert a failure during a nested operation into optional absence.
-function identity(file, directory, privateEntry, optional = false) {
+export function identity(file, directory, privateEntry, optional = false) {
   const info = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
   if (!info && optional) return null;
   requireValid(info && !info.isSymbolicLink() && (directory ? info.isDirectory() :
@@ -598,7 +598,7 @@ function identity(file, directory, privateEntry, optional = false) {
   return info;
 }
 
-function checkedDirectory(dir, privateEntry = false) {
+export function checkedDirectory(dir, privateEntry = false) {
   assertUnlinkedPath(dir, path, component => {
     const info = fs.lstatSync(component, { bigint: true });
     requireValid(info.isDirectory() && sameNode(info, fs.statSync(component, { bigint: true })) &&

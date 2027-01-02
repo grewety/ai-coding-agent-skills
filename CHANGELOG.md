@@ -4,6 +4,8 @@
 
 ### Features
 
+- Pause and resume one project’s Wave-Train with private marker controls in wiki-delivery-sync and @grewety/delivery-wiki 1.52.0 (delivery-operations 1.71.0). Existing dispatch gates remain in force (#1318).
+
 - Isolate wiki records by vault and check legacy admission evidence before dispatch in `wiki-delivery-sync` and `@grewety/delivery-wiki` 1.51.0 with `release-train-supervisor` 1.38.0 (`delivery-operations` 1.70.0). Verify private bindings and runtime pins before upgrading (#1300).
 
 - Allow one separately authorized fourth charter correction with retained history, private custody and offline replay in `autonomous-implementation-review` 0.44.3 and `openspec-delivery` 1.34.2. Use `autonomous-orchestration` 1.34.3 with `openspec-development` 1.34.2 and verify the integrated package pin before use (#1301).
