@@ -200,7 +200,7 @@ fixtureTest("Decision Cards retain exact private state and reject unauthenticate
 });
 
 fixtureTest("Decision transport adapters send display data only and cannot resolve cards", async t => {
-  const { createDecisionCard, dispatchDecisionCard, inspectDecisionCard, cancelDecisionCard } =
+  const { createDecisionCard, dispatchDecisionCard, discoverExternalPush, inspectDecisionCard, cancelDecisionCard } =
     await loadSupervisor("decision-gate-bridge");
   const recordsRoot = privateFixtureDirectory(await scratch(t));
   const context = { recordsRoot, project: "alpha" };
@@ -219,19 +219,31 @@ fixtureTest("Decision transport adapters send display data only and cannot resol
       assert.throws(() => createDecisionCard(context, { ...decisionInput(letter), transport, channel }),
         /missing-remote-bindings/);
     }
-    const card = createDecisionCard(context, { ...decisionInput(letter), transport,
-      channel: { kind: transport === "hermes" ? "telegram" : transport, ...bindings } });
-    const dispatch = options => dispatchDecisionCard(context, card.cardId, options);
+    const external = ["webhook", "hermes"].includes(transport);
+    const target = "telegram:-123";
+    const channel = { kind: transport === "hermes" ? "telegram" : transport, ...bindings };
+    const ctx = { ...context, env: {} };
+    if (external) {
+      channel.channelBinding = digest(transport === "hermes" ? target : endpoint);
+      const host = JSON.stringify({ project: "alpha", externalPush: { transport, channel } });
+      ctx.hostSha256 = digest(host);
+      await writeFile(path.join(recordsRoot, "host.json"), host, { mode: 0o600 });
+      await writeFile(path.join(recordsRoot, "grant.json"), JSON.stringify({ schema_version: 1,
+        grant_id: "train", project: "alpha", issued_at_ms: 1000, expires_at_ms: 60000,
+        max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause", auto_promote_loop_improvements: false,
+        host_sha256: ctx.hostSha256, pipeline_sha256: "a".repeat(64) }), { mode: 0o600 });
+      Object.assign(ctx, await discoverExternalPush(ctx));
+    }
+    const card = createDecisionCard(ctx, { ...decisionInput(letter), gateType: "scope-drift", transport, channel });
+    const dispatch = options => dispatchDecisionCard(ctx, card.cardId, options);
     if (transport === "terminal") {
       const output = await dispatch();
       assert.equal(output.transport, "terminal");
       assert.match(output.rendered, /Card ID: card-[a-f0-9-]+[\s\S]*Danger:[\s\S]*A1/);
     } else {
-      assert.deepEqual(await dispatch(), { ok: false, transport, error: "transport-unavailable" });
-      const output = await dispatch({ fallback: "terminal",
-        [transport]: () => { throw new Error(endpoint); },
-        ...(transport === "webhook" && { webhook: endpoint, fetchImpl: () => { throw new Error(endpoint); } }),
-      });
+      const unavailable = external ? "skipped-unconfigured-env" : "transport-unavailable";
+      assert.deepEqual(await dispatch(), { ok: false, transport, error: unavailable });
+      const output = await dispatch({ fallback: "terminal", orca: () => { throw new Error(endpoint); } });
       assert.equal(output.ok, false);
       assert.equal(output.fallback, "terminal");
       assert.ok(!JSON.stringify(output).includes(endpoint));
@@ -244,26 +256,28 @@ fixtureTest("Decision transport adapters send display data only and cannot resol
         assert.deepEqual(output, { ok: false, transport, error: "invalid-webhook-url" });
         assert.equal(calls, 0);
       }
-      for (const webhook of [endpoint, "http://127.0.0.1:8080/notification",
-        "http://localhost/notification", "http://[::1]/notification"]) {
-        assert.deepEqual(await dispatch({ webhook, fetchImpl: async (url, request) => {
-          assert.equal(url.href, webhook);
-          assert.equal(request.redirect, "error");
-          assert.equal(request.method, "POST");
-          assertDisplay(JSON.parse(request.body));
-          return { ok: true };
-        } }), { ok: true, transport });
-      }
-    }
-    if (transport === "orca" || transport === "hermes") {
-      assert.deepEqual(await dispatch({ [transport]: async display => {
-        assertDisplay(display);
-        assert.equal(display.cardId, card.cardId);
-        return true;
+      assert.deepEqual(await dispatch({ webhook: endpoint, fetchImpl: async (url, request) => {
+        assert.equal(url.href, endpoint);
+        assert.equal(request.redirect, "error");
+        assert.equal(request.method, "POST");
+        assertDisplay(JSON.parse(request.body));
+        return new Response(null, { status: 204 });
       } }), { ok: true, transport });
     }
+    if (transport === "orca" || transport === "hermes") {
+      assert.deepEqual(await dispatch({ env: { DECISION_GATE_HERMES_TARGET: target }, [transport]: async display => {
+        assertDisplay(display);
+        assert.equal(display.cardId, card.cardId);
+        return external ? { success: true } : true;
+      } }), { ok: true, transport });
+    }
+    if (external) {
+      assert.equal(card.pushEnrolled, true);
+      assert.equal((await dispatch()).error, "already-dispatched");
+      assert.equal(inspectDecisionCard(context, card.cardId).pushState.status, "sent");
+    }
     assert.equal(inspectDecisionCard(context, card.cardId).status, "pending");
-    cancelDecisionCard(context, card.cardId, bindings);
+    cancelDecisionCard(context, card.cardId, channel);
   }
 });
 

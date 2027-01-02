@@ -8,7 +8,8 @@ import { wrapperContext, assertLegacy, intent, overlaps, requestHold, runTick, r
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-tick.mjs";
 import { claimLaunch, launchDir, machine, mono, record, save }
   from "../skills/delivery-operations/release-train-supervisor/scripts/runner-wrapper.mjs";
-import { assertDecisionAllowsWave, assertTickAllowed, createSlotHold, createDecisionCard, inspectDecisionCard, verifyDecisionReply }
+import { assertDecisionAllowsWave, assertTickAllowed, dispatchDecisionCard, prepareTickPush, finishTickPush,
+  createSlotHold, createDecisionCard, inspectDecisionCard, verifyDecisionReply }
   from "../skills/delivery-operations/release-train-supervisor/scripts/decision-gate-bridge.mjs";
 import { boundedTurn, processIdentity } from "../skills/delivery-operations/release-train-supervisor/scripts/agent-adapters.mjs";
 import { inSlotScope, readCheckpoint, writeCheckpoint }
@@ -568,6 +569,102 @@ isolated("A rotated grant preserves closed history while admitting pipeline edit
   configure(root, { prompt, apply: preview.preview_sha256, confirm: true });
   assert.deepEqual(fs.readFileSync(previous), proof);
   assert.equal(tickPosition(root, grant, 3).wave, 2);
+});
+
+test("native and consumed slots precede custom observers under a single monotonic deadline", async () => {
+  const slots = [{ tick: { containment: "core" } }, { tick: { containment: "job" } },
+    { tick: { containment: "subreaper" } }, {}, { tick: { consumed: true } }];
+  const visits = [];
+  const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const result = await observeSlots(slots, slot => {
+    visits.push(slots.indexOf(slot));
+    if (slot === slots[1] || slot === slots[0]) block(70);
+  }, 200, 120);
+  assert.deepEqual(visits, [1, 2, 3, 4, 0]);
+  assert.equal(result, false);
+  assert.equal(await observeSlots([slots[0]], () => block(30), 10, 500), false);
+});
+
+function tickPushFixture(t, custom, prelude = "") {
+  const root = scratch(t);
+  const state = scratch(t);
+  const endpoint = "https://notify.example.test/opaque";
+  const host = { project: "demo", vault: root, policy_required: false, pipelines: [],
+    externalPush: { transport: "webhook", channel: { kind: "webhook",
+      channelBinding: hash(endpoint), responderBinding: hash("operator") } } };
+  const hostFile = path.join(root, custom ? "runner-host.mjs" : "host.json");
+  const source = (custom ? prelude + "export default " : "") + JSON.stringify(host);
+  fs.writeFileSync(hostFile, source, { mode: 0o600 });
+  const grant = { schema_version: 1, project: "demo", grant_id: "train", issued_at_ms: Date.now() - 1000,
+    expires_at_ms: Date.now() + 300000, max_waves: 1, max_wall_hours: 1, pause_file: "wave-train.pause",
+    auto_promote_loop_improvements: false, host_sha256: hash(source), pipeline_sha256: hash("pipeline") };
+  const grantFile = path.join(root, "grant.json");
+  save(grantFile, grant);
+  mkdir(path.join(root, "first"));
+  const slot = intent(initial("first"), "phase1-propose", 1, 20000, machine(), false);
+  writeCheckpoint(root, slot);
+  return { root, grant, grantFile, hostFile, endpoint, tick: () => runTick(root, grant.host_sha256, state) };
+}
+
+isolated("direct tick sends a newly reaped hold only after releasing tick custody", async t => {
+  const { root, tick, endpoint } = tickPushFixture(t, false);
+  process.env.DECISION_GATE_WEBHOOK = endpoint;
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    assert.equal(url.href, endpoint);
+    assert.ok(!fs.existsSync(path.join(root, "tick.lock")));
+    assert.ok(!fs.readdirSync(root).some(key => key.endsWith(".json.update")));
+    calls.push(JSON.parse(request.body));
+    return new Response(null, { status: 204 });
+  });
+  assert.equal((await tick()).status, "held");
+  const slot = readCheckpoint(root, "slot", "first");
+  const card = inspectDecisionCard({ recordsRoot: root, project: "demo" }, slot.tick.card);
+  assert.equal(card.pushState.status, "sent");
+  assert.deepEqual(calls.map(x => x.cardId), [card.cardId]);
+});
+
+isolated("a stalled custom probe cannot prevent native holds or retrofit them on recovery", async t => {
+  const stalled = 'import fs from "node:fs"; if (!fs.existsSync("ready")) for (;;) {}\n';
+  const { root, tick, endpoint, grant } = tickPushFixture(t, true, stalled);
+  process.env.DECISION_GATE_WEBHOOK = endpoint;
+  const calls = t.mock.method(globalThis, "fetch", () => { throw Error("unexpected send"); });
+  const result = await tick();
+  assert.equal(result.pushAlertError, "probe-failed");
+  const context = { recordsRoot: root, project: "demo", hostSha256: grant.host_sha256 };
+  const id = readCheckpoint(root, "slot", "first").tick.card;
+  assert.ok(id);
+  fs.writeFileSync(path.join(root, "ready"), "");
+  assert.equal((await tick()).pushAlertError, "legacy-channel-unbound");
+  const local = inspectDecisionCard(context, id);
+  assert.equal(local.pushEnrolled, undefined);
+  assert.equal(local.pushState, undefined);
+  assert.equal(local.status, "pending");
+  assert.match((await dispatchDecisionCard(context, id)).rendered, /Card ID/);
+  assert.equal(calls.mock.callCount(), 0);
+});
+
+isolated("reconciliation rejects individual grant and host byte drift without repeating discovery", async t => {
+  for (const custom of [true, false]) {
+    const { root, grant, grantFile, hostFile, endpoint } = tickPushFixture(t, custom,
+      'import fs from "node:fs"; fs.appendFileSync("probes", "x");\n');
+    const ctx = await prepareTickPush(root, grant, grant.host_sha256);
+    const card = createSlotHold(ctx, "other", hash("other"));
+    let sends = 0;
+    const options = { env: { DECISION_GATE_WEBHOOK: endpoint },
+      fetchImpl: async () => { sends++; return new Response(null); } };
+    for (const file of [hostFile, grantFile]) {
+      const bytes = fs.readFileSync(file);
+      fs.appendFileSync(file, " ");
+      assert.ok((await finishTickPush(ctx, options)).pushAlertError);
+      assert.equal(inspectDecisionCard(ctx, card.cardId).pushState, undefined);
+      fs.writeFileSync(file, bytes);
+    }
+    assert.equal(sends, 0);
+    assert.deepEqual(await finishTickPush(ctx, options), {});
+    assert.equal(sends, 1);
+    if (custom) assert.equal(fs.readFileSync(path.join(root, "probes"), "utf8"), "x");
+  }
 });
 
 runIsolated();

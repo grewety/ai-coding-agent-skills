@@ -88,6 +88,8 @@ store custody or authorize archive.
 
 Persist each numbered scope-drift, cap-exhaustion, security-disposition or governance-stop card before alerting. Pass the selected localAlert route to the bridge and pinned interactive host. Check localAlertError separately on the returned card, tick or patrol result. Retry delivery by exact ID with alertPendingDecisions. Never replay a committed decision to retry an alert. Repeated notifications must be idempotent by card ID. Missing local qualification or delivery keeps the gate pending. Acknowledging a notification grants no authority.
 
+Use [external push](wave-train.md#external-push) only under verified opt-in. If the custom host probe fails, check pushAlertError and local terminal or Herdr attention. Holds created during that failure remain unenrolled after recovery. Inspect the private card by ID and keep the pause until verified settlement.
+
 On qualified Orca orchestration use `orca orchestration worker-start --from <supervisor_handle>`
 for coordinator-owned Drivers. Never substitute human-owned `orca terminal create`
 or `orca agent launch` tabs. Never mark Driver workspaces `--unread`.

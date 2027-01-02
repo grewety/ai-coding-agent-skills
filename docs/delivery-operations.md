@@ -211,8 +211,8 @@ inventory verification. Keep the routes intact. Setup still stops on prompts.
 
 - In Claude's [marketplace or ZIP installer](claude-installation.md), select
   `delivery-operations`, which contains only `release-train-supervisor` and
-  `wiki-delivery-sync`. The current source version of the bundle is 1.72.0, wiki sync
-  is 1.52.0, and Supervisor is 1.39.0. Check the installer for published versions. The standalone
+  `wiki-delivery-sync`. The current source version of the bundle is 1.73.0, wiki sync
+  is 1.52.0, and Supervisor is 1.40.0. Check the installer for published versions. The standalone
   ZIPs carry one complete package each. The OpenSpec and orchestration bundles
   have their own selections.
 - For Hermes, use the [published endpoint and normal scanner](package-installation.md#install-with-hermes).
@@ -1416,6 +1416,10 @@ Supervisor can summarize selected local Claude, Codex, AgY and Pi logs in a priv
 ## Supervisor snapshot classification
 
 - The Supervisor owns the read-only PR snapshot. Active exact-head checks can keep a snapshot running while an aggregate has yet to appear. Require terminal Actions runs and jobs before classifying a runner outage. When stopped jobs need outage verification, reconcile stale active rollup entries by exact terminal job URL. A single failed or zero-step cancelled job named exactly `verify` requires verified runner-acquisition evidence from a sibling in the same run. Fetch runner annotations only after ruling out unresolved threads and other active work. Require every terminal failure to be accounted for before offering rerun advice. Retain running details while work remains active and measured CI step failures when outage evidence is incomplete. Reject ambiguous required check names before classification. Keep GitHub and status-page transports injectable, treat external text as display data, and require separate authority for recovery actions.
+
+## Decision Card notifications
+
+Qualify an opt-in [external push route](../skills/delivery-operations/release-train-supervisor/references/wave-train.md#external-push) before dispatch. Pin the host and gateway separately. Keep endpoint credentials in the watchdog environment. Upgrade all ledger readers together. A delivery receipt leaves the gate pending until the operator replies through the authenticated channel.
 
 ## Watchdog and pipeline previews
 

@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { hash } from "../skills/delivery-operations/release-train-supervisor/scripts/wave-recap-proof.mjs";
 import { test as nodeTest } from "node:test";
 import { withWindowsAclTransportForTests } from "../skills/delivery-operations/release-train-supervisor/scripts/record-io.mjs";
 import assert from "node:assert/strict";
@@ -418,6 +420,72 @@ isolated("qualified adapters dispatch in parallel and require every escaped desc
   release();
   const outcomes = await Promise.allSettled(jobs);
   assert.deepEqual(outcomes.map(row => row.status), ["rejected", "fulfilled"]);
+});
+
+isolated("both decision CLIs verify separate custody and retain plain cards on unavailable enrollment", t => {
+  for (const wrapper of [false, true]) {
+    const entry = fileURLToPath(new URL(wrapper ? "wave-train.mjs" : "decision-gate-bridge.mjs", scripts));
+    const runner = new URL("wave-train-runner.mjs", scripts).href;
+    const bridge = new URL("decision-gate-bridge.mjs", scripts).href;
+    const imports = (wrapper ? [runner, bridge] : [bridge, runner]).map(url => "import " + JSON.stringify(url) + ";").join("\n");
+    const endpoint = "https://notify.example.test/private";
+    const channel = { kind: "webhook", channelBinding: hash(endpoint), responderBinding: hash("operator") };
+    const externalPush = { transport: "webhook", channel };
+    const cases = ["eligible", "absent", "finish", "failed"].map(mode => ({ mode, custom: true }));
+    cases.push({ mode: "eligible", custom: false });
+    for (const custom of [true, false]) cases.push({ mode: "eligible", custom, colocated: true });
+    for (const { mode, custom, colocated } of cases) {
+      const root = scratch(t);
+      const recordsRoot = colocated ? root : scratch(t);
+      const host = { project: "demo", policy_required: false, pipelines: [],
+        ...(mode !== "absent" && { externalPush }) };
+      const source = custom ? imports + (mode === "failed" ? 'throw Error("unavailable");' : "") +
+        "export default " + JSON.stringify(host) : JSON.stringify(host);
+      const pin = hash(source);
+      fs.writeFileSync(path.join(root, custom ? "runner-host.mjs" : "host.json"), source, { mode: 0o600 });
+      const grant = { schema_version: 1, project: "demo", grant_id: "demo", issued_at_ms: Date.now() - 1000,
+        expires_at_ms: Date.now() + 300000, max_wall_hours: 1, max_waves: 1, pause_file: "wave-train.pause",
+        auto_promote_loop_improvements: false, host_sha256: pin, pipeline_sha256: hash("demo"),
+        ...(!colocated && { decisionRecordsRoot: recordsRoot }) };
+      save(path.join(root, "grant.json"), grant);
+      const input = { changeId: "first", gateType: mode === "finish" ? "finish" : "cap-exhaustion",
+        dangerTag: "Door: two-way · Blast radius: slot", summary: "Private details",
+        options: [{ code: "A1", recommended: true, label: "Wait" }, { code: "A2", recommended: false, label: "Stop" }] };
+      function run({ claim = root, project = "demo", hostPin = pin, ledger = recordsRoot, ambient = root } = {}) {
+        const args = [entry, ...(wrapper ? ["decision-gate"] : []), "create", "--dispatch", "--json",
+          ...(colocated ? [] : ["--claim-dir", claim]), "--project", project, "--records-root", ledger, "--host-sha256", hostPin,
+          "--card", JSON.stringify(input)];
+        const result = spawnSync(process.execPath, args, { timeout: 10000, encoding: "utf8",
+          env: { ...process.env, RECORDS_ROOT: ambient, DECISION_GATE_WEBHOOK: "" } });
+        assert.ifError(result.error);
+        assert.equal(result.stdout.trim().split(/\r?\n/).length, 1, result.stderr);
+        const response = JSON.parse(result.stdout);
+        assert.equal(result.status, response.ok ? 0 : 1, result.stderr);
+        return response;
+      }
+      if (colocated) {
+        const denied = run({ ambient: scratch(t) });
+        assert.deepEqual(denied, { ok: false, error: "decision-records-root-ambiguous" });
+        assert.equal(inspectDecisionCard({ recordsRoot, project: "demo" }), null);
+      } else if (mode === "eligible") {
+        for (const invalid of [{ claim: scratch(t) }, { hostPin: hash("changed") }, { ledger: root }, { project: "other" }]) {
+          const denied = run(invalid);
+          assert.equal(denied.ok, false);
+          if (invalid.project) assert.equal(denied.error, "invalid-project-binding");
+          assert.deepEqual(fs.readdirSync(recordsRoot), []);
+        }
+      }
+      const result = run();
+      assert.equal(result.ok, true, JSON.stringify(result));
+      assert.equal(result.push.error, { eligible: "skipped-unconfigured-env", absent: "external-push-unconfigured",
+        failed: "probe-failed", finish: "ineligible-gate-type" }[mode]);
+      assert.ok(!("pushEnrolled" in result.card) && !("pushState" in result.card));
+      const saved = inspectDecisionCard({ recordsRoot, project: "demo" });
+      assert.equal(saved.status, "pending");
+      assert.equal(saved.pushEnrolled, mode === "eligible" ? true : undefined);
+      assert.equal(saved.pushState, undefined);
+    }
+  }
 });
 
 runIsolated();

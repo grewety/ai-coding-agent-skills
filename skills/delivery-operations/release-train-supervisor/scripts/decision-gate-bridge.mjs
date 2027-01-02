@@ -1,3 +1,7 @@
+import { setTimeout as wait } from "node:timers/promises";
+import { boundedTurn, hostBytes, readHostExternalPush, parseExternalPushConfig } from "./agent-adapters.mjs";
+import { decisionDirectory, validatedGrant, grantDigest } from "./wave-train-lifecycle.mjs";
+import { hash } from "./wave-recap-proof.mjs";
 import { herdrAttention } from "./herdr-core-launch.mjs";
 import { orcaAttention } from "./orca-driver-adapter.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -6,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
-  assertContainedPath, privateRecordsRoot, publishBytes, readPrivateJson, withPrivateRecordUpdate,
+  assertContainedPath, parseRecordJson, readBytes, privateRecordsRoot, publishBytes, readPrivateJson, withPrivateRecordUpdate,
 } from "./record-io.mjs";
 
 const millisecondsPerHour = 3_600_000;
@@ -94,7 +98,8 @@ export const waveProjectKey = /^[a-z][a-z0-9-]{0,99}$/;
 const cardID = /^card-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const optionCode = /^[A-Z][1-4]$/;
 const bindingID = /^[a-f0-9]{64}$/;
-const gateTypes = ["finish", "scope-drift", "cap-exhaustion", "security-disposition", "governance-stop"];
+const externalPushGateTypes = ["scope-drift", "cap-exhaustion", "security-disposition", "governance-stop"];
+const gateTypes = ["finish", ...externalPushGateTypes];
 const statuses = ["pending", "resolved", "cancelled"];
 const transports = ["terminal", "orca", "webhook", "hermes"];
 const channels = {
@@ -137,7 +142,7 @@ function projectFile(directory, project) {
 function validateCard(card, project, name, now, letter) {
   need(fields(card, ["schemaVersion", "cardId", "hold_id", "project", "scope", "changeId", "gateType", "dangerTag", "summary",
     "options", "stateFile", "status", "createdAt", "expiresAt", "transport", "channel", "selectedOption",
-    "selectedLabel", "recommended", "resolvedAt", "cancelledAt"]) && card.schemaVersion === 1 && card.project === project &&
+    "selectedLabel", "recommended", "resolvedAt", "cancelledAt", "pushEnrolled", "pushState"]) && card.schemaVersion === 1 && card.project === project &&
     card.stateFile === name && matches(cardID, card.cardId) && matches(identity, card.changeId) &&
     (card.scope === undefined || ["slot", "wave"].includes(card.scope)) &&
     (card.hold_id === undefined || (card.scope === "slot" && card.gateType === "governance-stop" &&
@@ -158,6 +163,7 @@ function validateCard(card, project, name, now, letter) {
       (matches(bindingID, binding.channelBinding) && matches(bindingID, binding.responderBinding))),
   "invalid-channel");
   const created = timestamp(card.createdAt, "created-at", now + clockSkew);
+  validatePush(card, created, now);
   const expires = card.expiresAt === undefined ? Infinity : timestamp(card.expiresAt, "expires-at", created + maxTTL);
   need(expires > created, "invalid-expires-at");
   if (card.status === "resolved") {
@@ -236,9 +242,11 @@ function update(context, apply) {
       const currentTime = now();
       const ledger = readLedger(file, name, project, currentTime);
       const card = apply(ledger.cards, currentTime, name);
+      if (card?.unchanged) return card;
       const bytes = Buffer.from(JSON.stringify(ledger) + "\n");
       let reserve = 0;
       for (const item of ledger.cards) {
+        if (item.pushState?.status === "claimed") reserve += 256;
         if (item.status !== "pending") continue;
         reserve += Math.max(...item.options.map(option =>
           Buffer.byteLength(JSON.stringify(resolutionFields(option, item.createdAt)))));
@@ -249,7 +257,8 @@ function update(context, apply) {
     });
   } catch (error) {
     if (error.decisionGateCode) throw error;
-    need(false, "decision-update-failed");
+    throw Object.assign(new Error("decision-update-failed"), { decisionGateCode: "decision-update-failed",
+      busy: error.message === "An outstanding private record update must be reconciled" });
   }
 }
 
@@ -275,6 +284,13 @@ export function createDecisionCard(context, input, holdId) {
     }
     need(!cards.some(item => item.status === "pending" && decisionKey(item) === decisionKey(input)),
       "pending-decision-card");
+    const enroll = context.externalPush && externalPushGateTypes.includes(input.gateType);
+    if (enroll) {
+      const route = currentRoute(context);
+      need((input.transport === undefined || input.transport === route.transport) &&
+        (input.channel === undefined || sameRoute({ ...route, channel: input.channel }, route)), "stale-host-route");
+      input = { ...input, ...route };
+    }
     const { changeId, gateType, dangerTag, summary, options: supplied, expiresAt, transport = "terminal",
       channel = { kind: transport } } = input;
     const count = cards.filter(card => card.changeId === changeId).length;
@@ -285,6 +301,7 @@ export function createDecisionCard(context, input, holdId) {
       { code: letter + "2", label: "Recheck custody", recommended: false, outcome: "proceed" },
     ] : supplied;
     const card = { schemaVersion: 1, cardId: `card-${randomUUID()}`, project: context.project,
+      ...(enroll && { pushEnrolled: true }),
       ...(holdId !== undefined && { hold_id: holdId }),
       ...(input.scope !== undefined && { scope: input.scope }),
       changeId, gateType, dangerTag, summary, options, stateFile, status: "pending",
@@ -464,7 +481,7 @@ export function cancelDecisionCard(context, cardId, bindings = {}) {
 }
 
 function publicCard(card) {
-  const { stateFile, channel, ...display } = card;
+  const { stateFile, channel, pushState, pushEnrolled, ...display } = card;
   return { ...display, channel: { kind: channel.kind } };
 }
 
@@ -487,37 +504,259 @@ function terminal(card) {
   ].join("\n");
 }
 
-export async function dispatchDecisionCard(context, cardId, {
-  orca, hermes, webhook, fetchImpl = globalThis.fetch, fallback,
-} = {}) {
-  need(matches(cardID, cardId), "invalid-card-id");
-  need(fallback === undefined || fallback === "terminal", "invalid-fallback");
-  const card = pendingCard([inspectDecisionCard(context, cardId)], cardId);
-  requireRemoteBindings(card);
-  verifyTime(card, (context.clock ?? Date.now)());
+const CLAIM_ABANDON_MS = 60_000;
+const verifiedRoutes = new WeakMap();
+
+function pushBinding(context) {
+  const { recordsRoot, project, claimDir = recordsRoot, hostSha256, grantSha256, env = process.env } = context;
+  const root = privateRecordsRoot(claimDir);
+  const bytes = readBytes(assertContainedPath(root, "grant.json"), 65536, { ownerOnly: true });
+  const raw = parseRecordJson(bytes);
+  const grant = validatedGrant(raw);
+  const digest = grantDigest(grant);
+  need(Object.keys(raw).every(key => Object.hasOwn(grant, key)) &&
+    (grantSha256 === undefined || digest === grantSha256), "invalid-grant-binding");
+  need(grant.project === project, "invalid-project-binding");
+  try { decisionDirectory(root, grant, env, undefined, recordsRoot); }
+  catch (error) {
+    need(false, error.message.startsWith("decision-records-root-ambiguous") ?
+      "decision-records-root-ambiguous" : "Wave-Train decision records root mismatch");
+  }
+  let input;
+  try { input = hostBytes(root, hostSha256, grant); }
+  catch { need(false, "stale-host-route"); }
+  return { root, project, digest, grantPin: hash(bytes), hostSha256, input, vault: context.vault };
+}
+
+function sameRoute(card, route) {
+  return route && card.transport === route.transport && card.channel.kind === route.channel.kind &&
+    card.channel.channelBinding === route.channel.channelBinding &&
+    card.channel.responderBinding === route.channel.responderBinding;
+}
+
+function currentRoute(context) {
+  const route = context.externalPush;
+  const verify = verifiedRoutes.get(route);
+  need(verify && verify(context), "stale-host-route");
+  return route;
+}
+
+export async function discoverExternalPush(context) {
+  const binding = pushBinding(context);
+  const { root, input, project, grantPin, hostSha256 } = binding;
+  const { externalPush, error } = await readHostExternalPush(root, input, binding);
+  need(error !== "invalid-project-binding", error);
+  if (!externalPush) return { externalPush: null, ...(error && { pushAlertError: error }) };
+  const captured = { project, claimDir: root, hostSha256, recordsRoot: context.recordsRoot,
+    grantSha256: binding.digest, env: { RECORDS_ROOT: context.env?.RECORDS_ROOT } };
+  verifiedRoutes.set(externalPush, live => {
+    if (live.recordsRoot !== captured.recordsRoot || live.project !== project) return false;
+    if ((live.hostSha256 !== undefined && live.hostSha256 !== hostSha256) ||
+        (live.claimDir !== undefined && live.claimDir !== root)) return false;
+    const fresh = pushBinding(captured);
+    if (fresh.grantPin !== grantPin || fresh.input.json !== input.json) return false;
+    return !input.json || sameRoute(externalPush, parseExternalPushConfig(parseRecordJson(fresh.input.bytes).externalPush));
+  });
+  return { externalPush };
+}
+
+export async function prepareTickPush(recordsRoot, grant, hostSha256, vault) {
+  if (!grant) return;
+  const context = { recordsRoot, project: grant.project, hostSha256, grantSha256: grantDigest(grant),
+    vault, env: { ...process.env, RECORDS_ROOT: recordsRoot } };
+  try { return { ...context, ...await discoverExternalPush(context) }; }
+  catch { return { ...context, externalPush: null, pushAlertError: "stale-host-route" }; }
+}
+
+export async function finishTickPush(context, options) {
+  if (!context) return {};
+  try { return await reconcileExternalPush(context, options); }
+  catch { return { pushAlertError: "push-reconciliation-failed" }; }
+}
+
+function validatePush(card, created, now) {
+  const state = card.pushState;
+  need(card.pushEnrolled === undefined || typeof card.pushEnrolled === "boolean", "invalid-enrollment");
+  if (card.pushEnrolled) {
+    need(externalPushGateTypes.includes(card.gateType) && ["hermes", "webhook"].includes(card.transport), "invalid-enrollment");
+    requireRemoteBindings(card);
+  }
+  if (state === undefined) return;
+  need(card.pushEnrolled && fields(state, ["status", "claimedAt", "completedAt", "error"]) &&
+    ["claimed", "sent", "failed"].includes(state.status), "invalid-push-state");
+  const claimed = timestamp(state.claimedAt, "claim", now + clockSkew);
+  need(claimed >= created && (state.status === "claimed" ? state.completedAt === undefined :
+    timestamp(state.completedAt, "completion", now + clockSkew) >= claimed) &&
+    (state.status === "failed" ? ["transport-failed", "abandoned-claim-unknown"].includes(state.error) :
+      state.error === undefined), "invalid-push-state");
+}
+
+function sweep(context) {
+  return update(context, (cards, now) => {
+    let changed = false;
+    for (const { pushState } of cards) {
+      if (pushState?.status !== "claimed" || now - Date.parse(pushState.claimedAt) <= CLAIM_ABANDON_MS) continue;
+      Object.assign(pushState, { status: "failed", error: "abandoned-claim-unknown",
+        completedAt: new Date(now).toISOString() });
+      changed = true;
+    }
+    return { cards, unchanged: !changed };
+  }).cards;
+}
+
+export function outboundPushPayload(card) {
+  return { schemaVersion: 1, cardId: card.cardId, projectDigest: hash(card.project).slice(0, 12),
+    changeDigest: hash(card.changeId).slice(0, 12), gateType: card.gateType, status: card.status,
+    createdAt: card.createdAt, expiresAt: card.expiresAt ?? null, channelKind: card.channel.kind,
+    options: card.options.map(({ code, recommended, outcome = null }) => ({ code, recommended, outcome })) };
+}
+
+async function receipt(response, gateway) {
+  const chunks = [];
+  let size = 0;
+  if (!response.ok || !Number.isInteger(response.status) || response.status < 200 || response.status >= 300) {
+    await response.body?.cancel();
+    return false;
+  }
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    if (size > 16384) return false;
+    chunks.push(chunk);
+  }
+  if (!size) return !gateway;
+  const parsed = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat(chunks)));
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) &&
+    parsed.ok !== false && parsed.skipped !== true && (!gateway || parsed.ok === true || Boolean(parsed.message_id));
+}
+
+function destination(card, { hermes, webhook, fetchImpl = globalThis.fetch }, env) {
+  const gateway = card.transport === "hermes";
+  const { kind, channelBinding } = card.channel;
+  if (gateway && typeof hermes === "function") {
+    const target = env.DECISION_GATE_HERMES_TARGET?.trim();
+    need(target, "skipped-unconfigured-env");
+    need(/^(?:telegram:-?\d+|discord:\d+|slack:[CGD][A-Z0-9]{8,24})$/.test(target) &&
+      (kind === "cli" || target.startsWith(kind + ":")) && hash(target) === channelBinding, "invalid-hermes-target");
+    return async payload => (await hermes(payload))?.success === true;
+  }
+  const endpoint = gateway ? env.DECISION_GATE_HERMES_WEBHOOK : webhook ?? env.DECISION_GATE_WEBHOOK;
+  need(endpoint, gateway && env.DECISION_GATE_HERMES_TARGET ?
+    "hermes-cli-deferred-use-webhook" : "skipped-unconfigured-env");
+  const url = webhookURL(endpoint);
+  need(hash(url.href) === channelBinding, "stale-host-route");
+  return async (payload, signal) => receipt(await fetchImpl(url, {
+    method: "POST", redirect: "error", signal,
+    headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+  }), gateway);
+}
+
+async function complete(context, card, sent) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return update(context, (cards, now) => {
+        const state = cards.find(entry => entry.cardId === card.cardId)?.pushState;
+        need(state?.status === "claimed" && state.claimedAt === card.pushState.claimedAt, "already-dispatched");
+        state.completedAt = new Date(Math.max(now, Date.parse(state.claimedAt))).toISOString();
+        state.status = sent ? "sent" : "failed";
+        if (!sent) state.error = "transport-failed";
+      });
+    } catch (error) {
+      if (!error.busy || attempt >= 5) throw error;
+      await wait(25 * attempt);
+    }
+  }
+}
+
+function unattempted(card) {
+  need(!card.pushState, card.pushState?.status === "claimed" ? "already-claimed" : "already-dispatched");
+  need(card.pushEnrolled === true, "legacy-channel-unbound");
+  need(externalPushGateTypes.includes(card.gateType), "ineligible-gate-type");
+}
+
+async function sendExternal(context, card, options) {
+  unattempted(card);
+  const env = options.env ?? context.env ?? process.env;
+  if (context.externalPush === undefined) {
+    context = { ...context, env, ...await discoverExternalPush({ ...context, env }) };
+  }
+  if (context.pushAlertError) need(false, context.pushAlertError);
+  need(context.externalPush, "external-push-unconfigured");
+  need(sameRoute(card, context.externalPush), "stale-host-route");
+  const send = destination(card, options, env);
+  const claimed = update(context, (cards, now) => {
+    const live = pendingCard(cards, card.cardId);
+    unattempted(live);
+    verifyTime(live, now);
+    need(sameRoute(live, currentRoute(context)), "stale-host-route");
+    live.pushState = { status: "claimed", claimedAt: new Date(now).toISOString() };
+    return live;
+  });
+  let sent = false;
+  // A referenced timer also bounds callbacks with no active I/O handles.
+  const callback = card.transport === "hermes" && typeof options.hermes === "function";
+  const controller = callback ? new AbortController() : null;
+  const timer = callback && setTimeout(() => controller.abort(), 10000);
+  const deadline = controller?.signal ?? AbortSignal.timeout(10000);
+  try {
+    sent = await boundedTurn(deadline, () => send(outboundPushPayload(claimed), deadline));
+  } catch { /* Never surface transport details or retry an uncertain send. */ }
+  finally { clearTimeout(timer); }
+  await complete(context, claimed, sent);
+  return sent;
+}
+
+async function dispatch(context, card, options) {
+  const { transport } = card;
   const display = publicCard(card);
-  if (card.transport === "terminal") return { ok: true, transport: "terminal", rendered: terminal(display) };
-  const adapter = card.transport === "orca" ? orca : hermes;
+  if (transport === "terminal") return { ok: true, transport, rendered: terminal(display) };
   let failure = "transport-unavailable";
   try {
-    if (card.transport === "webhook" && webhook !== undefined) {
-      const url = webhookURL(webhook);
-      const response = await fetchImpl(url, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
-        headers: { "content-type": "application/json" }, body: JSON.stringify(display),
-      });
-      await response?.body?.cancel();
-      if (response?.ok === true) return { ok: true, transport: card.transport };
+    if (transport === "orca") {
+      if (typeof options.orca === "function") {
+        failure = "transport-failed";
+        if (await options.orca(display) === true) return { ok: true, transport };
+      }
+    } else {
       failure = "transport-failed";
-    } else if (card.transport !== "webhook" && typeof adapter === "function") {
-      if (await adapter(display) === true) return { ok: true, transport: card.transport };
-      failure = "transport-failed";
+      if (await sendExternal(context, card, options)) return { ok: true, transport };
     }
   } catch (error) {
-    failure = error.decisionGateCode === "invalid-webhook-url" ? "invalid-webhook-url" : "transport-failed";
+    failure = error?.decisionGateCode ?? failure;
   }
-  return { ok: false, transport: card.transport, error: failure,
-    ...(fallback === "terminal" && { fallback, rendered: terminal(display) }) };
+  return { ok: false, transport, error: failure,
+    ...(options.fallback === "terminal" && { fallback: "terminal", rendered: terminal(display) }) };
+}
+
+export async function dispatchDecisionCard(context, cardId, options = {}) {
+  // Local display reads the atomically published snapshot without taking a writer lock.
+  const { file, name, project, now } = frame(context);
+  const { cards } = readLedger(file, name, project, now());
+  need(options.fallback === undefined || options.fallback === "terminal", "invalid-fallback");
+  const card = pendingCard(cards, cardId);
+  requireRemoteBindings(card);
+  verifyTime(card, now());
+  const current = card.pushEnrolled === true ? pendingCard(sweep(context), cardId) : card;
+  return dispatch(context, current, options);
+}
+
+export async function reconcileExternalPush(context, options = {}) {
+  const cards = sweep(context);
+  let pushAlertError = context.pushAlertError;
+  for (const card of cards) {
+    if (card.pushState || card.status !== "pending") continue;
+    if (!card.pushEnrolled) {
+      if (context.externalPush && (card.hold_id || ["webhook", "hermes"].includes(card.transport))) {
+        pushAlertError ??= "legacy-channel-unbound";
+      }
+      continue;
+    }
+    try {
+      verifyTime(card, (context.clock ?? Date.now)());
+      const result = await dispatch(context, card, options);
+      if (!result.ok) pushAlertError ??= result.error;
+    } catch (error) { pushAlertError ??= error.decisionGateCode ?? "transport-failed"; }
+  }
+  return pushAlertError ? { pushAlertError } : {};
 }
 
 export async function decisionGateCli(args, { env = process.env, ...adapters } = {}) {
@@ -528,17 +767,37 @@ export async function decisionGateCli(args, { env = process.env, ...adapters } =
   need(Object.hasOwn(commands, action), "invalid-action");
   const options = Object.fromEntries(["records-root", "project", ...commands[action]]
     .map(name => [name, { type: "string" }]));
+  if (["create", "dispatch"].includes(action)) {
+    options["claim-dir"] = options["host-sha256"] = { type: "string" };
+    if (action === "create") options.dispatch = { type: "boolean" };
+  }
   options.json = { type: "boolean" };
   const { values, tokens } = parseArgs({ args: rest, options, tokens: true });
   need(new Set(tokens.map(token => token.name)).size === tokens.length, "duplicate-option");
   need(values["records-root"], "explicit-records-root-required");
-  const context = { recordsRoot: values["records-root"], project: values.project };
+  const context = { recordsRoot: values["records-root"], project: values.project, env,
+    claimDir: values["claim-dir"], hostSha256: values["host-sha256"] };
   if (Object.hasOwn(adapters, "localAlert")) context.localAlert = adapters.localAlert;
   const cardId = values["card-id"];
   const bindings = { channelBinding: values.channel ?? env.DECISION_GATE_CHANNEL_BINDING,
     responderBinding: values.responder ?? env.DECISION_GATE_RESPONDER_BINDING };
   switch (action) {
-    case "create": return { ok: true, card: publicCard(createDecisionCard(context, JSON.parse(values.card))) };
+    case "create": {
+      const input = JSON.parse(values.card);
+      if (!values.dispatch) return { ok: true, card: publicCard(createDecisionCard(context, input)) };
+      Object.assign(context, await discoverExternalPush(context));
+      const card = createDecisionCard(context, input);
+      const error = context.pushAlertError ?? (!context.externalPush ? "external-push-unconfigured" : "ineligible-gate-type");
+      let push = { ok: false, error };
+      if (card.pushEnrolled) {
+        try { push = await dispatchDecisionCard(context, card.cardId, adapters); }
+        catch (err) {
+          // Publication succeeded even if a concurrent update now prevents delivery.
+          push = { ok: false, error: err?.decisionGateCode ?? "transport-failed" };
+        }
+      }
+      return { ok: true, card: publicCard(card), push };
+    }
     case "dispatch": return dispatchDecisionCard(context, cardId,
       { webhook: env.DECISION_GATE_WEBHOOK, ...adapters, fallback: values.fallback });
     case "verify-reply": return { ok: true, card: publicCard(verifyDecisionReply(context, {
@@ -561,5 +820,8 @@ export async function printDecisionGateResult(args) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  await printDecisionGateResult(process.argv.slice(2));
+  printDecisionGateResult(process.argv.slice(2)).catch(error => {
+    console.log(JSON.stringify({ ok: false, error: error?.decisionGateCode ?? "invalid-request" }));
+    process.exitCode = 1;
+  });
 }

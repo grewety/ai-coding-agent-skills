@@ -5,9 +5,10 @@ import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
 import { boundedTurn, execute, processIdentity, scrub, checkDiff } from "./agent-adapters.mjs";
 import { candidate as approvedCandidate, inspectRoot, id, count, oid, scopes, inSlotScope, lockObservation, resolveBrief, gitObservation, readCheckpoint,
-  requestHold, reconcileCard, writeCheckpoint, validateWave, validateSlot, requireEvidence as check } from "./runner-custody.mjs";
+  requestHold, reconcileCard, observeSlots, observationMs, observationBudget, observerCount,
+  writeCheckpoint, validateWave, validateSlot, requireEvidence as check } from "./runner-custody.mjs";
 import { inspectMember } from "./runner-derivation.mjs";
-import { reconcileAttention, assertDecisionAllowsWave, assertTickAllowed } from "./decision-gate-bridge.mjs";
+import { reconcileAttention, prepareTickPush, finishTickPush, assertDecisionAllowsWave, assertTickAllowed } from "./decision-gate-bridge.mjs";
 import { grantDigest } from "./wave-train-lifecycle.mjs";
 import { hash } from "./wave-recap-proof.mjs";
 import { effectiveBounds, verifyTimeAndPause } from "./wave-train-extensions.mjs";
@@ -247,7 +248,7 @@ export function supervisorExited(handle, proof, inspect = processIdentity) {
     typeof proof.stopped === "boolean" && inspect(handle.pid)?.start !== handle.start);
 }
 
-export async function reap(root, slot, here, project, getHost, signal = AbortSignal.timeout(observationMs)) {
+export async function reap(root, slot, here, project, getHost, signal = AbortSignal.timeout(observationMs), externalPush) {
   if (!slot.tick) {
     check(["new", "exited"].includes(slot.state));
     if (slot.state === "new") {
@@ -256,9 +257,9 @@ export async function reap(root, slot, here, project, getHost, signal = AbortSig
     }
     return;
   }
-  const hold = reason => requestHold(root, project, slot, reason);
+  const hold = reason => requestHold(root, project, slot, reason, externalPush);
   if (slot.tick.consumed) {
-    reconcileCard(root, project, slot);
+    reconcileCard(root, project, slot, externalPush);
     return;
   }
   try {
@@ -270,7 +271,7 @@ export async function reap(root, slot, here, project, getHost, signal = AbortSig
     if (!local(slot, here)) return hold("foreign-owner");
     const timing = sample(slot, Date.now(), mono());
     if (timing.rollback) hold("clock-rollback");
-    if (!timing.rollback) reconcileCard(root, project, slot);
+    if (!timing.rollback) reconcileCard(root, project, slot, externalPush);
     persist(root, slot);
     let owner = record(path.join(directory, "claim.json"));
     if (!owner && slot.state === "launching" && !timing.startupExpired) return;
@@ -401,31 +402,7 @@ export function inspectDiff(m, slot, directory, recover = false) {
   check(!after.busy && after.head === head && equal(dirty, after.dirty) && equal(data, snapshot()));
 }
 
-const observerCount = 4;
-const observationMs = windows ? 45000 : 15000;
-const observationBudget = windows ? 180000 : 60000;
-
-export async function observeSlots(slots, observe, timeout = observationMs) {
-  const started = mono();
-  const due = slot => slot.tick?.consumed ? Infinity : Date.parse(slot.deadline_at) || Infinity;
-  const queue = [...slots].sort((a, b) => due(a) - due(b) ||
-    Date.parse(a.last_tick_at) - Date.parse(b.last_tick_at));
-  let failed = false;
-  async function worker() {
-    while (queue.length) {
-      const remaining = observationBudget - (mono() - started);
-      if (remaining <= 0) { failed = true; break; }
-      const slot = queue.shift();
-      const signal = AbortSignal.timeout(Math.min(timeout, remaining));
-      try {
-        await boundedTurn(signal, () => observe(slot, signal));
-        if (signal.aborted || slot.tick?.hold === "clock-rollback") failed = true;
-      } catch { failed = true; }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(queue.length, observerCount) }, worker));
-  return !failed;
-}
+export { observeSlots };
 
 class PatrolBusy extends Error {}
 
@@ -745,19 +722,19 @@ async function dispatch(ctx, wave, m) {
   const recovery = derived.action === "inspect-and-recover";
   const operation = recovery ? slot.tick?.operation : derived.action;
   if (!["phase1-propose", "phase2-apply", "run-gates", "dispatch-review", "review-fix"].includes(operation)) {
-    if (derived.state === "hold" && slot.tick && !slot.tick.hold) requestHold(root, grant.project, slot, "inspection");
+    if (derived.state === "hold" && slot.tick && !slot.tick.hold) requestHold(root, grant.project, slot, "inspection", ctx.externalPush);
     return "held";
   }
   const reply = await authorize(ctx, wave, operation, key);
   try { runtimeSelection(ctx, wave, slot, operation, reply, recovery); }
   catch {
-    if (slot.tick) requestHold(root, grant.project, slot, "policy");
+    if (slot.tick) requestHold(root, grant.project, slot, "policy", ctx.externalPush);
     return "held";
   }
   check(slot.attempts < m.max_attempts && slot.spend + reply.cost <= m.max_spend);
   try { inspectDiff(m, slot, path.join(root, key), recovery); }
   catch {
-    if (slot.tick) requestHold(root, grant.project, slot, "scope");
+    if (slot.tick) requestHold(root, grant.project, slot, "scope", ctx.externalPush);
     return "held";
   }
   ctx.capability ??= containment(ctx.host, root);
@@ -826,10 +803,18 @@ async function act(ctx) {
 export async function runTick(root, pin, state, selected) {
   const lease = await acquireTick(root);
   if (!lease) return { status: "busy" };
+  let grant, push, result;
+  try {
+    try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
+    push = await prepareTickPush(root, grant, pin);
+    result = await tickUnderLease(root, pin, state, selected, lease, grant, push?.externalPush);
+  } finally { await lease.release(); }
+  return { ...result, ...await finishTickPush(push) };
+}
+
+async function tickUnderLease(root, pin, state, selected, lease, grant, externalPush) {
   const signal = AbortSignal.timeout(windows ? 270000 : 90000);
   try {
-    let grant;
-    try { grant = loadGrant(root); } catch { /* Reap even without a readable grant. */ }
     let reaper;
     const getReaper = () => reaper ??= boundedTurn(AbortSignal.timeout(windows ? observationMs : 5000),
       () => reapHost(root, pin, state, selected, grant));
@@ -843,12 +828,12 @@ export async function runTick(root, pin, state, selected) {
       lease.verifyOwner();
       const timedOut = () => {
         if (slot.tick && !slot.tick.consumed) {
-          try { requestHold(root, grant?.project, slot, "observation-timeout"); }
+          try { requestHold(root, grant?.project, slot, "observation-timeout", externalPush); }
           catch { failed = true; }
         }
       };
       deadline.addEventListener("abort", timedOut, { once: true });
-      return reap(root, slot, lease.here, grant?.project, getReaper, deadline)
+      return reap(root, slot, lease.here, grant?.project, getReaper, deadline, externalPush)
         .finally(() => deadline.removeEventListener("abort", timedOut));
     });
     const guard = await acquireTick(state, "portfolio");
@@ -861,11 +846,11 @@ export async function runTick(root, pin, state, selected) {
       () => enrolledHost(root, pin, state, selected));
     check(host.grant === grantDigest(grant));
     let result;
-    try { result = await act({ root, grant, host, lease, state, pin, signal, selected }); }
+    try { result = await act({ root, grant, host, lease, state, pin, signal, selected, externalPush }); }
     catch { result = { status: "held" }; }
     if (!host.stallGuard && !host.localAlert) return result;
     return { ...result, ...reconcileAttention({ recordsRoot: root, project: grant.project }, host.localAlert) };
   } catch {
     return { status: "held" };
-  } finally { await lease.release(); }
+  }
 }

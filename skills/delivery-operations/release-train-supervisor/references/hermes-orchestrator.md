@@ -101,3 +101,9 @@ Follow the [decision ledger recovery procedure](wave-train.md#recover-a-paused-d
 
 Profile and gateway provisioning are separate host operations.
 [Hermes profile documentation](https://hermes-agent.nousresearch.com/docs/user-guide/bot-mode).
+
+## Private decision notices
+
+Use the [external push setup](wave-train.md#external-push) for Telegram, Discord or Slack. The pinned `DECISION_GATE_HERMES_WEBHOOK` takes precedence over `DECISION_GATE_HERMES_TARGET`. Target alone returns hermes-cli-deferred-use-webhook. No local Hermes process runs. Qualify the gateway independently and authenticate both reply bindings.
+
+Injected adapters use a pinned immutable target (numeric Telegram chat or Discord ID, or Slack C/G/D ID). Even cli kind rejects aliases, topics and user IDs. Confirm with `{ success: true }` within ten seconds. A failed discovery probe leaves new holds permanently unenrolled. Inspect pushAlertError and local terminal or Herdr attention before recovery.
