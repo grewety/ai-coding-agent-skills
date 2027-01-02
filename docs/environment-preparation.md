@@ -128,10 +128,10 @@ Only opted-in [skill specialization](../skills/software-development/openspec-del
 
 Keep global policy in a private non-roaming directory per host. Prepare a private external STATE_ROOT and qualify process identity and exit verification before [watchdog enrollment](delivery-operations.md#watchdog-and-pipeline-previews).
 
-Current source versions are delivery 1.34.3 and its affected
-`openspec-development` plugin 1.34.3; `openspec-next` is 0.11.6 and
-`autonomous-orchestration` is 1.34.5 (core skill 0.44.5). The `delivery-operations`
-bundle is 1.73.0, wiki sync is 1.52.0, and Supervisor is 1.40.0. For automatic Wave-Trains, qualify the [private runner host](delivery-operations.md#bounded-project-pipelines) separately. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
+Current source versions are delivery 1.34.4 and its affected
+`openspec-development` plugin 1.34.4; `openspec-next` is 0.11.6 and
+`autonomous-orchestration` is 1.34.6 (core skill 0.44.6). The `delivery-operations`
+bundle is 1.73.1, wiki sync is 1.52.1, and Supervisor is 1.40.1. For automatic Wave-Trains, qualify the [private runner host](delivery-operations.md#bounded-project-pipelines) separately. Use the offline heartbeat for advisory dispatch and the portfolio digest for measured outcomes. Wiki operators can commit durable transitions from a linked checkout and keep runtime observations in private records. Complete well-known output,
 skill ZIPs, workflow plugin ZIP and isolated native copies must retain all support
 files byte-for-byte, including delivery's runtime and evidence commands and next's
 read-only routing script and reference. Delivery and orchestration ship the same

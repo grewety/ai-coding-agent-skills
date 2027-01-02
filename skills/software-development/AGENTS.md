@@ -38,7 +38,9 @@ Own the portable boundaries OpenSpec does not enforce: one Driver for Git and ta
   [external checkout rules](openspec-delivery/references/workspace.md#external-git-store).
 
 - The single-change archive helper owns promotion detection, native relocation,
-  new current-spec identity stamping and strict validation. Existing closeout
+  new current-spec identity stamping and strict validation. It measures UTF-8
+  bytes before and after repair, warns from 45,000 through 100,000 bytes only
+  after validation, and rejects an oversized repair before writing. Existing closeout
   evidence and publication grants still apply.
 
 - Require operator-reviewed preset pins. Older CLIs silently ignore preset links. Preset rules grant no authority. Dedicated stores isolate parallel work only. Stop on broken bindings and retain Driver-only Git and repository `tasks.md` writes. Inspect the boolean `asks` in `openspec update --dry-run --json` before unattended updates.

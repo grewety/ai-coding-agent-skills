@@ -730,7 +730,7 @@ before retrying. Keep the existing two-PR finish for a single change.
 After all implementations in an authorized wave of at least two changes merge,
 pin the common integrated target and verify each member's gates and receipt
 provenance. Rehearse native archive and promotion in scratch, validate the
-45,000-byte current-spec ceiling, and prepare one separately authorized
+100,000-byte current-spec maximum (with warnings from 45,000 bytes), and prepare one separately authorized
 `openspec/**`-only closure PR. The exact closure SHA requires strict OpenSpec
 and issue metadata validation, full local tests and build, and fresh independent
 read-only Direct-CLI worktree review covering every archive, promotion and receipt.
@@ -988,10 +988,10 @@ New runs separate standalone config, per-change state and cache. Finish
 quarantines settled scratch. Prune uses verified shipment, age and Git activity.
 [Records and scratch retention](openspec-operator-runbook.md#records-and-scratch-retention)
 
-Current source versions are delivery 1.34.3 and `openspec-next` 0.11.6 in
-`openspec-development` 1.34.3, and core skill 0.44.5 in
-`autonomous-orchestration` 1.34.5. The `delivery-operations` bundle is 1.73.0,
-Supervisor is 1.40.0, and wiki sync is 1.52.0. Herdr Core Drivers and rotated
+Current source versions are delivery 1.34.4 and `openspec-next` 0.11.6 in
+`openspec-development` 1.34.4, and core skill 0.44.6 in
+`autonomous-orchestration` 1.34.6. The `delivery-operations` bundle is 1.73.1,
+Supervisor is 1.40.1, and wiki sync is 1.52.1. Herdr Core Drivers and rotated
 Supervisors use a directly rendered interactive agent and verified space
 routing on supported hosts. Claim-enabled wiki projects use
 the [brief custody procedure](delivery-operations.md#claim-and-renew-wiki-briefs)

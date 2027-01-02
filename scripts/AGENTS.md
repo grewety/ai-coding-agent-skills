@@ -14,9 +14,9 @@ Generate and verify the static well-known skill endpoint and Claude upload packa
 
 - For `npm run build`, `build-distribution.mjs` validates wiki CLI inputs before replacing either output. After site generation it calls `packages/delivery-wiki-cli/pack.mjs` to refresh `packages/delivery-wiki-cli/dist/wiki-delivery-sync/` and verify canonical file names and bytes, as in npm prepack. Explicit `--out` builds stay isolated.
 
-- `check-candidate.mjs` owns the read-only candidate gate, CLI reporting, and scratch build and scanner orchestration. `project-openspec-spec.mjs` applies deltas in memory.
+- `check-candidate.mjs` owns the read-only candidate gate, CLI reporting, and scratch build and scanner orchestration. Candidate byte checks cover root `scripts/` and every skill `scripts/` directory, including non-MJS script files; static-scope and sink checks inspect complete MJS sources. `project-openspec-spec.mjs` applies deltas in memory.
 - `instruction-headroom.mjs` measures physical lines, cumulative instruction bytes and compatibility siblings for candidate and review inventories.
-- `check-candidate-contracts.mjs` owns static repository contracts, documentation test paths, package inventory checks, byte caps, and individual and combined active delta projections.
+- `check-candidate-contracts.mjs` owns static repository contracts, documentation test paths, uniform 150-file package inventory, 50,000/120,000-byte script headroom, the 900-line advisory, and individual and combined 45,000/100,000-byte active spec projections.
 - `recursive-cleanup-check.mjs` inventories regular `.mjs` sources in `scripts/` and `tests/`, checks recursive removal retry options, and reports scan time against the configured headroom threshold. The candidate gate supplies source reads and includes timing warnings in `headroomAlerts`.
 - `matrix-parity.mjs` checks native CI matrices against static test assertions and provides the tokenizer shared with the script sink and recursive cleanup analyzers. The candidate gate supplies repository reads and YAML parsing.
 - `fixture-duration-parity.mjs` checks fixture registrations and calibrated worker totals in a bounded subprocess without running test bodies. `candidate-subprocess.mjs` owns candidate subprocess execution and export host-path probes.

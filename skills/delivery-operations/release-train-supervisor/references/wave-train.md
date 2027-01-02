@@ -454,6 +454,10 @@ Require `answers` keyed 1 through 7 in retrospective order, `friction_miner`,
 (relayed, none or held) and `relay_evidence` (receipt hash or rationale).
 Hard governance always requires a human. Record any separately authorized
 changes to Next and the measured keep-or-revert decision before settlement.
+Q5 includes the Guardrail Fitness Audit in
+[`self-improvement-loop.md`](self-improvement-loop.md): verify all five
+candidate headroom kinds when the gate is adopted, mark unadopted checks
+`not_applicable`, and hold on partial or unavailable evidence.
 
 Use `drift` with status complete, rationale and evidence_sha256 of compact
 JSON for the wiki drift result followed by a newline. Require `roi` with
@@ -615,7 +619,8 @@ the existing single-change two-PR procedure.
    evidence and retain the actual incomplete checkpoint.
 3. Require a scratch rehearsal and the exact batch of native archives and
    approved spec promotions, with one factual integration receipt per member.
-   For this distribution verify the 45,000-byte Supervisor current-spec cap.
+   For this distribution verify the shared spec policy: warn from 45,000 bytes
+   and fail above 100,000 bytes.
    Confirm an `openspec/**`-only closure diff and full local closure gates on
    the exact SHA. A fresh independent read-only Direct-CLI worktree review of
    the pinned base and closure SHA must cover all archives, promoted specs and

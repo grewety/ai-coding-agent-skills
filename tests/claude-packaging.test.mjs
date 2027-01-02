@@ -59,10 +59,19 @@ test("Claude marketplace selects exact canonical packages for four isolated bund
   const source = await readFile(marketplacePath, "utf8").catch(() => null);
   assert.ok(source, "repository must provide .claude-plugin/marketplace.json");
   const marketplace = JSON.parse(source);
-  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.73.0");
+  assert.equal(marketplace.plugins.find(({ name }) => name === "delivery-operations").version, "1.73.1");
   assert.equal(marketplace.name, "ai-coding-agent-skills");
   assert.equal(marketplace.owner.name, "Raphael (forgegod)");
   assert.deepEqual(marketplace.plugins.map(({ name }) => name), Object.keys(expectedBundles));
+  const mirrorProjection = plugins => plugins.map(({ name, version, skills }) => ({ name, version, skills }));
+  for (const mirror of [".agents/plugins/marketplace.json", ".cursor-plugin/marketplace.json"]) {
+    const value = JSON.parse(await readFile(path.join(root, mirror), "utf8"));
+    assert.deepEqual(mirrorProjection(value.plugins), mirrorProjection(marketplace.plugins), mirror);
+  }
+  const codexPlugin = JSON.parse(await readFile(path.join(root, ".codex-plugin/plugin.json"), "utf8"));
+  const corePlugin = marketplace.plugins.find(({ name }) => name === "openspec-development");
+  assert.equal(codexPlugin.version, corePlugin.version);
+  assert.deepEqual(codexPlugin.skills, corePlugin.skills);
   const packages = await discoverSkillPackages({ root });
   const delivery = packages.find(({ name }) => name === "openspec-delivery");
   assert.ok(delivery);
@@ -238,7 +247,7 @@ test("distribution builds complete skill and plugin ZIPs from canonical bytes", 
   const developmentVersion = marketplace.plugins.find(({ name }) => name === "openspec-development").version;
   const reviewerVersion = /^version: (.+)$/m.exec(await readFile(path.join(reviewPackage.directory, "SKILL.md"), "utf8"))[1];
   const orchestrationVersion = marketplace.plugins.find(({ name }) => name === "autonomous-orchestration").version;
-  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.34.3", "1.34.3", "0.44.5", "1.34.5"]);
+  assert.deepEqual([deliveryVersion, developmentVersion, reviewerVersion, orchestrationVersion], ["1.34.4", "1.34.4", "0.44.6", "1.34.6"]);
   const companionPins = [
     ["openspec-delivery", "(?:openspec-delivery|delivery)", deliveryVersion],
     ["openspec-next", "(?:openspec-next|next)(?:\\s+is)?", nextVersion],

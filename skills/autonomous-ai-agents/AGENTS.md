@@ -55,7 +55,7 @@ On native Windows the Herdr helpers require explicit runtime selection. Core ins
 
 Probe exact mounts and sibling denial in a synthetic home.
 Keep discovery and setup CLI guards byte-identical with OpenSpec Delivery. Test direct invocation via symlink or junction.
-Run `npm test` and `npm run build`. Verify inventory, script sizes and reviewer character count.
+Run `npm test` and `npm run build`. Verify inventory and uniform script and `SKILL.md` byte/line limits.
 
 Confirm the generated package advertises
 `SKILL.md`, `references/worker-handoff.md`, `references/terminal-adapters.md`,

@@ -49,7 +49,7 @@ native Python 3 interpreter and a Windows Job Object. Install native Python
 when the tools you need are available only as `.cmd`, `.bat`, or `.ps1`
 shims. This discovery path retains the native-executable requirements for workers and reviewers.
 
-Delivery 1.34.3 (in `openspec-development` 1.34.3) also includes
+Delivery 1.34.4 (in `openspec-development` 1.34.4) also includes
 `scripts/policy-context.mjs`,
 `references/integration.md#lossless-evidence-retention`, `scripts/evidence-retention.mjs`,
 `scripts/evidence-cli.mjs`, `scripts/delivery-cli.mjs` and
@@ -59,7 +59,7 @@ Delivery 1.34.3 (in `openspec-development` 1.34.3) also includes
 evidence and runtime support in companion copies and ZIPs. `openspec-next` is 0.11.6
 and ships `references/routing.md` and `scripts/next.mjs` for read-only routing to
 delivery. Install both complete packages in the intended host. The separate optional
-`autonomous-orchestration` plugin is 1.34.5 (core skill 0.44.5). Installation, account sync and
+`autonomous-orchestration` plugin is 1.34.6 (core skill 0.44.6). Installation, account sync and
 host execution verification remain separate; package byte checks establish none
 of native client discovery, Desktop acceptance or scanner approval.
 
@@ -186,7 +186,7 @@ See the [project configuration example](../docs-lab/customize/project-config.md#
 
 ## CLI and release alignment
 
-For the optional delivery-operations bundle, wiki sync and the npm CLI use version 1.51.0. See the [complete package installation and upgrade routes](delivery-operations.md#install-and-verify).
+For the optional delivery-operations bundle, wiki sync and the npm CLI use version 1.52.1. See the [complete package installation and upgrade routes](delivery-operations.md#install-and-verify).
 
 Check `node --version`, `git --version`, and `openspec --version` in the environment
 where the agent runs commands, not just in a different terminal. Stop on a

@@ -17,7 +17,7 @@ You set scope, budget and permissions. Installation preserves project workflow a
 
 ## Environment Setup
 
-Install Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.2** and the [seven upstream workflow skills](docs/openspec-installation.md) separately on the host.
+Install Git, Node.js **22.20.0+**, OpenSpec CLI **2.4.2** and the [seven upstream workflow skills](docs/openspec-installation.md) on the host.
 
 **60-second check** in your project terminal (read-only).
 
@@ -28,7 +28,7 @@ git status --short --branch
 openspec --version
 ```
 
-Verify repo and branch, then upstream skills in a fresh session. See [environment preparation](docs/environment-preparation.md) for tools, host checks and versions.
+Verify repo, branch and upstream skills in a fresh session. See [environment preparation](docs/environment-preparation.md) for host checks and versions.
 
 ## Install
 
@@ -45,7 +45,7 @@ Start with `openspec-development`. See the [host guide](docs/harnesses.md) for s
 
 ## Install with Claude Desktop
 
-Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.34.5 (core 0.44.5) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
+Open **Customize → Plugins → Add → Add marketplace**. Choose **Add from a repository**, enter `grewety/ai-coding-agent-skills` and install **openspec-development**. Install `autonomous-orchestration` 1.34.6 (core 0.44.6) separately if needed. For optional [bounded Claude failover](docs/claude-reviewer.md#bounded-claude-failover), use a private host. For authorized brief or diff advice, see [read-only dispatch](docs/claude-reviewer.md#advisory-dispatch).
 
 For eligible top-level `tests/*.mjs` edits above 128 KiB, Direct-CLI scans both sources and sends source notices with every changed hunk. Whole-file limits apply to citation follow-ups, targeted fixes, impacted files, attachments and plans.
 
@@ -62,7 +62,7 @@ After the [60-second check](#environment-setup), try [delivery workflow](docs/op
 
 See [host-specific requests](docs/standalone-orchestration.md) for Codex and marketplace spellings. Examples grant no authority.
 
-After three charter corrections, stop. A Supervisor can submit [one exact amendment](skills/software-development/openspec-delivery/references/delivery-policy.md#one-charter-amendment) only under verified integrated policy and separate operator authority. Changed plans require fresh review and approval.
+After three charter corrections, stop. A Supervisor can submit [one exact amendment](skills/software-development/openspec-delivery/references/delivery-policy.md#one-charter-amendment) under verified integrated policy and separate operator authority. Changed plans require fresh review and approval.
 
 ## Choose a Skill / Bundle
 
@@ -80,7 +80,7 @@ For [two-stage review](docs/openspec-review-configuration.md#optional-second-opi
 | `intent-driven-testing` | [openspec-spec-as-source](skills/software-development/openspec-spec-as-source/SKILL.md) | Extract executable scenarios from specs. |
 | `intent-driven-testing` | [test-driven-development](skills/software-development/test-driven-development/SKILL.md) | Build one tested behavior at a time. |
 
-For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.34.3 in `openspec-development` 1.34.3.
+For a [foreign fork](docs-lab/multi-repo/zero-footprint-fork-contributions.md), use a separate store and `--integration-mode external-upstream`. See [submission, renewal and offline closeout](skills/software-development/openspec-delivery/references/integration.md#foreign-contributions) for OpenSpec Delivery 1.34.4 in `openspec-development` 1.34.4.
 
 For stalled planning, implementation or review, [inspect the remaining limits](docs/openspec-operator-runbook.md#operator-recovery). A signed cycle increase leaves findings open. Conditional local approval requires verified repair before publication.
 
@@ -92,7 +92,7 @@ Use `npx @grewety/delivery-wiki fleet-status --root <dir> --json` for a read-onl
 
 Upgrade all wiki readers before using [private role settings](docs/delivery-operations.md#private-role-settings). Inspect them with `node scripts/wiki.mjs local-config show` in the vault.
 
-The `delivery-operations` bundle is 1.73.0, wiki sync is 1.52.0, and Supervisor is 1.40.0. Preview [Core waves and decisions](docs/delivery-operations.md#core-wave-dispatch) before dispatch. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
+The `delivery-operations` bundle is 1.73.1, wiki sync is 1.52.1, and Supervisor is 1.40.1. Preview [Core waves and decisions](docs/delivery-operations.md#core-wave-dispatch) before dispatch. See [Later previews](docs/delivery-operations.md#cross-wiki-feedback) and opt-in [pipelines and templates](docs/delivery-operations.md#bounded-project-pipelines). For executable specs and TDD, add `intent-driven-testing` 1.0.0.
 [Set up the Wave-Train runner](docs-lab/guides/wave-train-runner-setup.md). Review [watchdog enrollment and pipeline previews](docs/delivery-operations.md#watchdog-and-pipeline-previews) before unattended use.
 
 One `wave-train` grant covers eligible waves within limits; Supervisor keeps recaps, while automatic relay needs a private binding and separate grants. See the [wave closeout gate](skills/delivery-operations/release-train-supervisor/references/wave-train.md#wave-closeout-gate).
@@ -110,52 +110,9 @@ One `wave-train` grant covers eligible waves within limits; Supervisor keeps rec
 <details>
 <summary>Inspect and install via npm, shell or PowerShell</summary>
 
-Use Node 22+ and Git. Pages and npm installers preview before write access.
-
-```sh
-curl -fsSL https://grewety.github.io/ai-coding-agent-skills/install.sh | sh
-```
-
-```powershell
-irm https://grewety.github.io/ai-coding-agent-skills/install.ps1 | iex
-```
-
-```sh
-npx @grewety/delivery-wiki init ./delivery-wiki
-```
-
-Inspect the installer in a new temporary directory.
-
-```sh
-wiki_tmp=$(mktemp -d "${TMPDIR:-/tmp}/delivery-wiki.XXXXXXXX") &&
-  curl -fsSLo "$wiki_tmp/install.sh.part" https://grewety.github.io/ai-coding-agent-skills/install.sh &&
-  mv "$wiki_tmp/install.sh.part" "$wiki_tmp/install.sh" &&
-  less "$wiki_tmp/install.sh"
-```
-
-```powershell
-$installer = $null
-try {
-    $wikiTemp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
-    New-Item -ItemType Directory -Path $wikiTemp -ErrorAction Stop | Out-Null
-    $download = Join-Path $wikiTemp 'install.ps1'
-    Invoke-WebRequest https://grewety.github.io/ai-coding-agent-skills/install.ps1 -OutFile $download -ErrorAction Stop
-    Get-Content -LiteralPath $download -ErrorAction Stop
-    $installer = $download
-} catch {
-    throw
-}
-```
-
-After review, run it separately.
-
-```sh
-test -n "$wiki_tmp" && sh "$wiki_tmp/install.sh"
-```
-
-```powershell
-if ($installer) { & $installer }
-```
+For standalone installer inspection and execution, follow the
+[bootstrap runbook](skills/delivery-operations/wiki-delivery-sync/references/bootstrap-and-migration.md).
+To preview a wiki package, run `npx @grewety/delivery-wiki init ./delivery-wiki`.
 
 See [shared vault delivery](docs/delivery-operations.md#shared-vault-delivery) for inbox writes and signed closeout.
 
@@ -184,12 +141,17 @@ Register with `project-add`. Check the vault with `doctor` and local state with 
 | [OpenSpec metadata](docs/openspec-metadata.md) | Native identity, issue links, validation and vault views. |
 
 [First project walkthrough](docs-lab/start/quickstart.md) and [onboarding responsibilities](docs/getting-started.md).
-After registration, use the [private note setup prompt](docs-lab/multi-repo/delivery-wiki-and-skills.md#private-note-setup-prompt) to review the binding and Configuration Overview Report.
-Includes optional Orca/Herdr workspace observations and worktree hints.
+After registration, use the [private note setup prompt](docs-lab/multi-repo/delivery-wiki-and-skills.md#private-note-setup-prompt) to review the binding and Configuration Overview Report, including optional Orca/Herdr observations and worktree hints.
 
 - [Delivery wiki](docs/delivery-operations.md), [fork stores](docs/delivery-operations.md#zero-footprint-forks) and [Supervisor CLI playbooks](skills/delivery-operations/release-train-supervisor/references/cli-efficiency.md)
 - [Delivery policy](skills/software-development/openspec-delivery/references/delivery-policy.md) and [Git child environment](skills/software-development/openspec-delivery/references/workspace.md#git-environment)
 - [Build and publish](docs/environment-preparation.md#development-and-publishing)
+
+## Candidate checks
+
+Use [the repository limits](scripts/limits.json) when reviewing a change. Packages warn at 46 files and allow 150. Scripts warn at 50,000 bytes and allow 120,000. More than 900 physical lines prompts a split assessment. Current and projected specs warn at 45,000 bytes and fail above 100,000. Keep the cumulative instruction chain within 32,768 bytes and this README within 16,000 UTF-8 bytes and 300 lines. Its byte warning starts at 15,200.
+
+Record remaining capacity in the [Q5 Guardrail Fitness Audit](skills/delivery-operations/release-train-supervisor/references/self-improvement-loop.md) after every wave.
 
 ## Security
 
