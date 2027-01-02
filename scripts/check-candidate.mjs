@@ -430,21 +430,27 @@ function promotionInventory(repo, base, timeout) {
       for (let part = name; part !== "."; part = path.posix.dirname(part)) {
         const entry = files.get(part);
         if (!entry) continue;
-        const allowed = part === name && !directory ? ["100644", "100755"] : ["040000"];
+        const allowed = part !== name || directory === true ? ["040000"] :
+          directory === "either" ? ["040000", "100644", "100755"] : ["100644", "100755"];
         if (!allowed.includes(entry.mode)) throw new Error(`Unsafe Git mode at ${part}`);
       }
     }
   }
-  return { original, head, index, verify };
+  function matches(name, bytes) {
+    for (const files of [head, index]) {
+      const entry = files.get(name);
+      if (!entry || entry.oid === original.get(name)?.oid) continue;
+      if (!bytes || !bytes.equals(git(repo, ["cat-file", "blob", entry.oid], timeout))) return false;
+    }
+    return true;
+  }
+  return { original, head, index, verify, matches };
 }
 
-async function verifiedArchive(repo, inventory, changed, current, capability, sources, timeout) {
+async function verifiedArchive(repo, inventory, changed, current, capability, sources, from, timeout) {
   const { original, head, index, verify } = inventory;
   const suffix = `/specs/${capability}/spec.md`;
-  const active = [...original.keys()].filter(name =>
-    /^openspec\/changes\/(?!archive\/)[^/]+\/specs\/[^/]+\/spec\.md$/.test(name) && name.endsWith(suffix));
-  const removed = active.filter(name => !sources.includes(name));
-  if (removed.length !== 1 || sources.some(name => changed.has(name) || !original.has(name))) return false;
+  if (!original.has(from) || sources.some(name => changed.has(name) || !original.has(name))) return false;
   const blob = name => git(repo, ["cat-file", "blob", original.get(name).oid], timeout);
   for (const sibling of sources) {
     const before = original.get(sibling);
@@ -456,7 +462,6 @@ async function verifiedArchive(repo, inventory, changed, current, capability, so
       if (entry?.oid !== before.oid || entry.mode !== before.mode) return false;
     }
   }
-  const [from] = removed;
   const change = from.split("/")[2];
   const archives = [...changed].filter(name => name.startsWith("openspec/changes/archive/") && name.endsWith(suffix));
   if (!changed.has(from) || archives.length !== 1) return false;
@@ -468,10 +473,13 @@ async function verifiedArchive(repo, inventory, changed, current, capability, so
   verify(to);
   if (promotionPath(repo, from) || !promotionPath(repo, to)) return false;
   const delta = await readClosed(safePath(repo, to), limits.specMaxBytes);
-  if (!delta.equals(blob(from))) return false;
+  if (!delta.equals(blob(from)) || !inventory.matches(to, delta)) return false;
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  const expected = projectSpec(decoder.decode(blob(current)), decoder.decode(delta), change, capability);
-  return Buffer.from(expected).equals(await readClosed(safePath(repo, current), limits.specMaxBytes));
+  const expected = original.has(current)
+    ? Buffer.from(projectSpec(decoder.decode(blob(current)), decoder.decode(delta), change, capability))
+    : promotionBytes(delta, capability);
+  return expected && inventory.matches(current, expected) &&
+    expected.equals(await readClosed(safePath(repo, current), limits.specMaxBytes));
 }
 
 async function checkMainSpecEdits(repo, changed, base, timeout, fail) {
@@ -480,8 +488,13 @@ async function checkMainSpecEdits(repo, changed, base, timeout, fail) {
     // Git lists the link itself when it replaces a directory, hiding its children.
     if (/^openspec(?:\/specs(?:\/[^/]+)?)?$/.test(current)) {
       inventory ??= promotionInventory(repo, base, timeout);
-      inventory.verify(current, true);
-      if (lstatSync(safePath(repo, current), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      const info = lstatSync(safePath(repo, current), { throwIfNoEntry: false });
+      const spec = `${current}/spec.md`;
+      const directory = current === "openspec" || current === "openspec/specs" ||
+        [inventory.original, inventory.head, inventory.index].some(files => files.has(spec)) ||
+        (info?.isDirectory() && lstatSync(safePath(repo, spec), { throwIfNoEntry: false }));
+      inventory.verify(current, directory ? true : "either");
+      if (info?.isSymbolicLink() || (directory && info && !info.isDirectory())) {
         fail(`Unsafe promotion path: ${current}`);
       }
       continue;
@@ -491,11 +504,12 @@ async function checkMainSpecEdits(repo, changed, base, timeout, fail) {
     inventory ??= promotionInventory(repo, base, timeout);
     inventory.verify(current);
     inventory.verify("openspec/changes", true);
-    if (!promotionPath(repo, "openspec/changes", true)) continue;
+    const hasChanges = promotionPath(repo, "openspec/changes", true);
     const capability = match[1];
     // Include unchanged sources. A second active change makes attribution ambiguous.
     const sources = [];
-    for (const change of readdirSync(safePath(repo, "openspec/changes"), { withFileTypes: true })) {
+    const changes = hasChanges ? readdirSync(safePath(repo, "openspec/changes"), { withFileTypes: true }) : [];
+    for (const change of changes) {
       if (change.name === "archive") continue;
       const root = `openspec/changes/${change.name}`;
       inventory.verify(root, !change.isFile());
@@ -504,15 +518,31 @@ async function checkMainSpecEdits(repo, changed, base, timeout, fail) {
       inventory.verify(delta);
       if (promotionPath(repo, delta)) sources.push(delta);
     }
+    // A missing worktree source may be an unstaged archive of a base delta.
+    // A new or modified Git-only source can never be part of that move.
+    const missing = new Set();
+    for (const files of [inventory.original, inventory.head, inventory.index]) {
+      for (const name of files.keys()) {
+        if (/^openspec\/changes\/(?!archive\/)[^/]+\/specs\/[^/]+\/spec\.md$/.test(name) &&
+            name.endsWith(`/specs/${capability}/spec.md`) && !sources.includes(name)) missing.add(name);
+      }
+    }
+    for (const name of missing) {
+      inventory.verify(name);
+      if (!inventory.matches(name, null)) fail(`Conflicting active delta: ${name}`);
+    }
     if (!sources.length) continue;
     const [delta] = sources;
     if (validCapabilityPath(capability) && promotionPath(repo, current)) {
-      if (inventory.original.has(current)) {
-        if (await verifiedArchive(repo, inventory, changed, current, capability, sources, timeout)) continue;
-      } else if (sources.length === 1) {
+      if (missing.size) {
+        const [from] = missing;
+        if (missing.size === 1 &&
+            await verifiedArchive(repo, inventory, changed, current, capability, sources, from, timeout)) continue;
+      } else if (!inventory.original.has(current) && sources.length === 1) {
         const source = await readClosed(safePath(repo, delta), limits.specMaxBytes);
         const expected = promotionBytes(source, capability);
-        if (expected && expected.equals(await readClosed(safePath(repo, current), limits.specMaxBytes))) continue;
+        if (expected && inventory.matches(delta, source) && inventory.matches(current, expected) &&
+            expected.equals(await readClosed(safePath(repo, current), limits.specMaxBytes))) continue;
       }
     }
     fail(`${current} was edited alongside active delta ${delta}. Apply active deltas through OpenSpec archive.`);

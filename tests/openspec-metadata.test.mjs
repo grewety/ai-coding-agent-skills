@@ -325,8 +325,8 @@ ${requirements}`;
   const other = "openspec/changes/other/specs/shared/spec.md";
   if (existing.archive) {
     await put(".gitattributes", "*.md text eol=lf\n");
-    await put(current, expected.replace("produce a report", "produce a draft"));
-    await put(delta, source.replace("ADDED", "MODIFIED"));
+    if (!existing.initial) await put(current, expected.replace("produce a report", "produce a draft"));
+    await put(delta, existing.initial ? source : source.replace("ADDED", "MODIFIED"));
     await put(other, source.replace("Requirement: Report", "Requirement: Follow-up"));
   }
   if (existing.other) await put(other, source);
@@ -477,7 +477,50 @@ test("same-capability archive admits only the verified move with an unchanged ac
   assert.equal(await check(), "failed", "ambiguous archive");
 });
 
+test("regular files directly under specs can be staged and committed", async t => {
+  const { put, git, commit, check } = await promotionFixture(t);
+  await put("openspec/specs/README.md", "# Specifications\n");
+  git("add", ".");
+  assert.equal(await check(), "passed");
+  commit();
+  assert.equal(await check(), "passed");
+});
+
+test("initial archive with an unchanged sibling requires an exact move", async t => {
+  const { repo, put, git, commit, check, delta, source } =
+    await promotionFixture(t, { archive: true, initial: true });
+  const archived = delta.replace("/active/", "/archive/2027-01-01-active/");
+  await put(archived, source);
+  assert.equal(await check(), "failed", "copy");
+  await rm(path.join(repo, delta));
+  await put(archived, source + "\n");
+  assert.equal(await check(), "failed", "modified move");
+  await put(archived, source);
+  assert.equal(await check(), "passed", "unstaged move");
+  git("add", ".");
+  assert.equal(await check(), "passed", "staged move");
+  commit();
+  assert.equal(await check(), "passed", "committed move");
+});
+
 for (const stage of ["index", "HEAD"]) {
+  for (const target of ["current", "delta", "other", "archived"]) {
+    test(`clean worktree cannot conceal a conflicting ${stage} ${target}`, async t => {
+      const fixture = await promotionFixture(t, { archive: target === "archived", initial: true });
+      const { git, repo, put, commit, check, delta, source, expected } = fixture;
+      const file = target === "archived" ? delta.replace("/active/", "/archive/2027-01-01-active/") : fixture[target];
+      if (target === "archived") await rm(path.join(repo, delta));
+      const bytes = target === "current" ? expected : source;
+      await put(file, bytes.replace("produce a report", "produce a draft"));
+      git("add", ".");
+      if (stage === "HEAD") commit();
+      if (target === "other") await rm(path.join(repo, file));
+      else await put(file, bytes);
+      if (stage === "HEAD") git("add", ".");
+      assert.equal(await check(), "failed");
+    });
+  }
+
   for (const file of ["openspec/specs/linked", "openspec/changes/other"]) {
     test(`promotion rejects materialized ${stage} link at ${file}`, async t => {
       const { git, repo, put, commit, check } = await promotionFixture(t);
