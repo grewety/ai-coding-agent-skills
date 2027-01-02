@@ -108,6 +108,8 @@ delegated authority requires a separately matching runtime assignment.
 
 ## Prepare, approve and deliver
 
+Before wiki dispatch, verify the vault and [private records](delivery-operations.md#fleet-status). Hold on ambiguous paths, unreadable intake evidence or legacy associations even when a brief has no intake markers. Never transfer an admission by copying a runtime pin.
+
 1. Use `$openspec-next inspect <full-change>` in Codex for P1–P8, exact HEAD,
    stopping predicate and evidence paths. Use `/openspec-next inspect
    <full-change>` in Hermes or a direct Claude install. For a marketplace

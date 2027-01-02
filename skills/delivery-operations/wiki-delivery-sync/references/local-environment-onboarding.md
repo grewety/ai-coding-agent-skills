@@ -7,8 +7,14 @@ After [upgrading all readers](bootstrap-and-migration.md#fleet-records), use
 in the private project entry. The local variant takes precedence over `records_root`.
 Use native absolute paths. An unavailable or foreign selection leaves only that
 project’s records observations unknown. Without any records keys the snapshot
-uses ADR 005 per-project defaults and ignores `OPENSPEC_DELIVERY_RECORDS_ROOT` to
+uses ADR 005 per-project defaults with a scoped wiki key and ignores both `RECORDS_ROOT` and `OPENSPEC_DELIVERY_RECORDS_ROOT` to
 avoid attributing a shared override to multiple projects.
+
+### Wiki records
+
+Inspect the single wiki row in private `env-probe --json` output. Provision its absolute `recordsRoot` outside Git with owner-only permissions. The default state key is `wiki-` plus 12 lowercase SHA-256 hex digits from the canonical native vault path. A move changes that key. For stable identity, set a unique top-level `vault_id` in ignored `_meta/local.md` before provisioning. Use 1–64 lowercase letters, digits or hyphens starting with a letter or digit. The hash input then uses UTF-8 `wiki-vault-id`, one NUL byte and the ID.
+
+To pin a verified store, add a row with `project_key: wiki` and `records_root` under `projects`. Alternatively set top-level `wiki_records_root`. Each tier prefers the native platform suffix, then the plain key. The row wins over settings. Invalid or foreign-only selections block fallback. Keep all explicit paths consistent. The unscoped config, cache, intake runtime pin and vault bus retain their locations.
 
 For an adopted project, declare a higher minimum on one line in root AGENTS.md, for example `<!-- openspec-minimum: 2.5.0 -->`. Verify PATH with `openspec version --json`. The first npm or standalone executable must satisfy both the pin and 2.4.2. Use `env-probe --online` only for authorized registry lookup. Rerun doctor and wave-plan --readiness-lint after operator remediation.
 

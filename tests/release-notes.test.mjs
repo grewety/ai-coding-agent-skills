@@ -10,7 +10,7 @@ import { buildDistribution } from "../scripts/build-distribution.mjs";
 import { buildReleaseNotes } from "../scripts/build-release-notes.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tag = "v1.50.0";
+const tag = "v1.51.0";
 
 test("Wave-Train tick release records both package versions", async () => {
   const notes = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
@@ -71,16 +71,16 @@ test("release notes are deterministic, complete and bind the actual assets", asy
   assert.match(first, /OpenSpec 2\.4\.2 on Node 22\.20\.0\+/);
   assert.match(first, /\| capability-wireframes \| 1\.5\.2 \|/);
   assert.match(first, /\| openspec-next \| 0\.11\.6 \|/);
-  assert.match(first, /\| release-train-supervisor \| 1\.37\.0 \| 50 \|/);
-  assert.match(first, /\| delivery-operations \| 1\.69\.0 \| 2 \|/);
-  assert.match(first, /\| wiki-delivery-sync \| 1\.50\.0 \| 58 \|/);
+  assert.match(first, /\| release-train-supervisor \| 1\.38\.0 \| 50 \|/);
+  assert.match(first, /\| delivery-operations \| 1\.70\.0 \| 2 \|/);
+  assert.match(first, /\| wiki-delivery-sync \| 1\.51\.0 \| 58 \|/);
   assert.match(first, /\| openspec-delivery \| 1\.34\.2 \| 53 \|/);
   assert.match(first, /\| openspec-development \| 1\.34\.2 \| 4 \|/);
   assert.match(first, /\| autonomous-implementation-review \| 0\.44\.3 \| 47 \|/);
   assert.match(first, /\| autonomous-orchestration \| 1\.34\.3 \| 1 \|/);
   for (const expectation of ["### Documentation",
-    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.50.0/install.sh",
-    'DELIVERY_WIKI_VERSION = "v1.50.0"', "@grewety/delivery-wiki@1.50.0 init",
+    "https://github.com/grewety/ai-coding-agent-skills/releases/download/v1.51.0/install.sh",
+    'DELIVERY_WIKI_VERSION = "v1.51.0"', "@grewety/delivery-wiki@1.51.0 init",
     "wiki.mjs upgrade --root <vault> --dry-run", "Get-FileHash -Algorithm SHA256"]) {
     assert.ok(first.includes(expectation), expectation);
   }

@@ -180,7 +180,7 @@ import { runIssueIntake } from "./wiki-issue-intake.mjs";
 export { discoverWorktrees, gitAbsolutePath, verifyRegisteredWorktree } from "./lib.mjs";
 export { overlapCheck, pathsOverlap } from "./wiki-overlap.mjs";
 import { diagnoseBindings, inspectRelationshipHealth, resolveStore } from "./scaffold-paths.mjs";
-import { runLocalConfig } from "./local-config.mjs";
+import { runLocalConfig, wikiRecords } from "./local-config.mjs";
 import { acquireScaffoldLock, adoptVault, addProject, boundRepositoryState, initVault, privateSafe, readBindings, upgradeVault } from "./scaffold.mjs";
 
 import {
@@ -370,6 +370,9 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       return;
     }
     if (command === "brief-new") {
+      if (values.project === "wiki" && values["source-origin"]) {
+        values["records-root"] = wikiRecords(root, recordsRoot()).root;
+      }
       return print(withBriefLock(root, values, () => briefNew(root, values)), id => id);
     }
     if (command === "brief-claim") {
@@ -402,10 +405,13 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       const brief = locateActiveBrief(root, project, id);
       const data = parseFrontmatter(readText(brief)).data;
       if (data.project !== project || data.change_id !== id) throw new Error("Runtime brief identity mismatch");
-      storeRuntime(recordsRoot(), project, id);
+      storeRuntime(runtimeRoot(root, project, recordsRoot(), true), project, id);
       return;
     }
-    if (command === "view") return console.log(renderView(root, values.project, recordsRoot()));
+    if (command === "view") {
+      const targets = values.project ? [values.project] : projectNames(root);
+      return console.log(targets.map(project => renderView(root, project, runtimeRoot(root, project, recordsRoot()))).join("\n\n"));
+    }
     if (command === "recap") return console.log(renderRecap(root, { ...values, maxChars: values["max-chars"] }));
     if (command === "reconcile") {
       const result = reconcile(root, { ...values, changeId: values["change-id"], recordsRoot: recordsRoot(), requireWikiPrimary: true });
@@ -418,7 +424,7 @@ export function runWikiCli(argv, { claimProvider, probe = {} } = {}) {
       return runWaveCommand(root, command, values, positionals, optionNames, { wavePlan, auditWave });
     }
     if (command === "wave-recap") {
-      const recap = runWaveRecap(root, values, positionals, optionNames, recordsRoot());
+      const recap = runWaveRecap(root, values, positionals, optionNames, runtimeRoot(root, values.project, recordsRoot()));
       return print(recap, values.markdown ? renderWaveRecap : undefined);
     }
     if (command === "overlap-check") {
@@ -498,6 +504,13 @@ function assertWaveCheckouts(root, { products, repositories }, listStores, optio
   return prerequisites;
 }
 
+function runtimeRoot(root, project, explicit, writing = false) {
+  if (project !== "wiki") return explicit;
+  const records = wikiRecords(root, explicit);
+  if (!writing && records.provenance === "default" && !existsSync(records.root)) return undefined;
+  return records.root;
+}
+
 export function reconcile(root, options = {}) {
   const { changeId } = options;
   if (changeId !== undefined && options.owner !== undefined) throw new Error("Select one of --change-id and --owner");
@@ -512,19 +525,22 @@ export function reconcile(root, options = {}) {
   const local = localWikiBindings(root, wikiInventory);
   const hasLocal = Boolean(local);
   const { bindings, invalidProjects } = hasLocal ? diagnoseBindings(local) : { bindings: [], invalidProjects: [] };
+  let self = false;
   const projects = projectNames(root).filter((name) => {
     const file = projectFile(root, name, "PROJECT.md");
     const profile = existsSync(file) && parseFrontmatter(readText(file)).data;
     if (profile) mergeTarget(profile);
     const repository = profile && projectRepository(profile, name);
     const binding = bindings.find((entry) => entry.project_key === name);
+    if (name === "wiki" && !repository && profile?.type === "project") self = true;
     if (binding && repository !== binding.repository) throw new Error(`${name} PROJECT.md disagrees with private binding`);
     return repository;
   });
   const wikiProblems = options.requireWikiPrimary && projects.length ? primaryCheckoutProblems(wikiInventory, "Wiki") : [];
   const messages = [];
   const claims = Object.create(null);
-  const inventory = new Map(projects.map((project)=>{
+  const observed = self ? [...projects, "wiki"] : projects;
+  const inventory = new Map(observed.map((project)=>{
     const shared=readLaneBriefs(root,project,"now",{includeInvalid:true});
     for (const item of shared) {
       if (item.invalid) messages.push(`${project} invalid or unsafe Now brief: ${path.basename(item.file)}`);
@@ -560,16 +576,17 @@ export function reconcile(root, options = {}) {
   }
   if (!projects.length && health.some((check) => check.status === "ok")) online = "verified";
   const runtime = Object.create(null);
-  for (const project of projects) {
+  for (const project of observed) {
     if (invalidProjects.includes(project)) continue;
     const shared = inventory.get(project);
     const active = shared.filter(selected);
     for (const { data } of active) {
-      const observation = readRuntime(options.recordsRoot, project, data.change_id);
+      const observation = readRuntime(runtimeRoot(root, project, options.recordsRoot), project, data.change_id);
       if (!observation) continue;
       runtime[data.change_id] = observation;
       messages.push(`${project} runtime ${data.change_id}: ${JSON.stringify(observation)}`);
     }
+    if (self && project === "wiki") continue;
     const projectResult = reconcileProject(root, local, project, projects, { ...options, active, shared, scoped, bindings, unresolvedSelection, runtime });
     if (projectResult.drift) drift = true;
     if (projectResult.pending) pending = true;

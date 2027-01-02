@@ -15,7 +15,7 @@ import {
 
 export { noteOwnership, setupHints, supervisorReadiness };
 
-import { credentialPrefix, privateSettings, permissionRemedy } from "./local-config.mjs";
+import { credentialPrefix, selfRecords, privateSettings, permissionRemedy } from "./local-config.mjs";
 const localNote = "_meta/local.md";
 const hostNote = "host.json";
 const manifests = ["package.json", "pnpm-lock.yaml", "package-lock.json", "pyproject.toml", "Cargo.toml", "go.mod"];
@@ -59,7 +59,7 @@ function inspectLocal(root, context, git, verifyPrivate) {
     body = normalized.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
     state.bodyState = !body.trim() || body.trim() === "# Private bindings" ? "stub" : "populated";
   }
-  return { state, body, projects: projects ?? [], ownership: noteOwnership(body.trim()) };
+  return { state, body, document: result, projects: projects ?? [], ownership: noteOwnership(body.trim()) };
 }
 
 function hostSummary(configRoot, context) {
@@ -302,7 +302,7 @@ export function envProbe(root, hooks = {}) {
     if (!selected) throw new Error("Select one bound --project for store preview");
     mergeStoreOptions(selected, hooks);
   }
-  const entries = [{ project_key: "wiki", repository: null, repository_root: vault.root }, ...local.projects];
+  const entries = [{ project_key: "wiki", repository: null, repository_root: vault.root }, ...local.projects.filter(row => row.project_key !== "wiki")];
   if (hooks.hermesProject !== undefined && !entries.some(row => row.project_key === hooks.hermesProject)) {
     throw new Error("Unknown Hermes project");
   }
@@ -332,6 +332,20 @@ export function envProbe(root, hooks = {}) {
     } catch {
       promotion = { nextPromotionPolicy: null, error: "Cannot verify next_promotion_policy in PROJECT.md" };
       relationships.push(promotion.error);
+    }
+    if (wiki) {
+      try {
+        if (!rootVerified || !local.state.safe || (local.state.present && !local.document) ||
+            local.state.invalidProjects?.includes("wiki")) throw new Error();
+        const records = selfRecords(vault.root, profile, local.document?.declarations ?? [], local.document?.settings ?? {},
+          context, [context.get("RECORDS_ROOT"), context.get("OPENSPEC_DELIVERY_RECORDS_ROOT")]);
+        roots.recordsRoot = records.root;
+        roots.recordsProvenance = records.provenance;
+      } catch {
+        roots.recordsRoot = null;
+        roots.recordsDiagnostic = "Cannot verify wiki records root";
+        verification.pendingActions.push(roots.recordsDiagnostic);
+      }
     }
     let store;
     let lifecycle;

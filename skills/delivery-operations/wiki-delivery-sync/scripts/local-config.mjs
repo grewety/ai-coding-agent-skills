@@ -1,8 +1,9 @@
-import { checkoutInventory, recordsScalar } from "./wiki-runtime.mjs";
-import { mkdtempSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
+import { checkoutInventory, recordsScalar, validRecordsRoot } from "./wiki-runtime.mjs";
+import { homedir } from "node:os";
+import { lstatSync, realpathSync, opendirSync, mkdtempSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { slugPattern, vaultRoot } from "./lib.mjs";
+import { assertUnlinkedPath, nativePathKey, parseFrontmatter, projectRepository, safeVaultPath, sha256Hex, slugPattern, standaloneRoots, vaultRoot } from "./lib.mjs";
 import { nodeInfo, privateSafe, readBindingDocument, safeTarget, sameNode, verifyRoot } from "./scaffold-paths.mjs";
 import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
@@ -45,11 +46,130 @@ export function parseProjects(lines) {
     }
   }
   const optional = new Set(["openspec_store", "repository_host", "trusted_lifecycle_sha256", "lifecycle_policy", "hermes_profile"]);
-  if (!Array.isArray(projects) || projects.some(entry => !entry ||
-      Object.keys(entry).filter(key => !optional.has(key) && !rootKey.test(key)).sort().join(",") !== "project_key,project_path,repository")) {
+  if (!Array.isArray(projects) || projects.some(entry => !entry || (!recordsOnly(entry) &&
+      Object.keys(entry).filter(key => !optional.has(key) && !rootKey.test(key)).sort().join(",") !== "project_key,project_path,repository"))) {
     throw new Error("Invalid private bindings");
   }
   return projects;
+}
+
+export function recordsOnly(row) {
+  return row.project_key === "wiki" && [undefined, "projects/wiki"].includes(row.project_path) &&
+    Object.keys(row).some(key => rootKey.exec(key)?.[1] === "records_root") &&
+    Object.keys(row).every(key => ["project_key", "project_path"].includes(key) || rootKey.exec(key)?.[1] === "records_root");
+}
+
+function nativeContext() {
+  return { paths: path, platform: process.platform, windows: process.platform === "win32",
+    home: homedir(), absolute: validRecordsRoot, get: key => process.env[key] };
+}
+
+function stateRoot(key, context) {
+  return standaloneRoots(key, { ...context,
+    get: name => name.startsWith("OPENSPEC_") ? undefined : context.get(name) }).recordsRoot;
+}
+
+// The caller owns vault verification and access. Fleet never consults global overrides.
+export function selfRecords(vault, profile, declarations, settings, context = nativeContext(), explicit = []) {
+  const { paths, platform } = context;
+  requireValid(profile.type === "project" && (profile.project_key === undefined || profile.project_key === "wiki"));
+  const repository = projectRepository(profile, "wiki");
+  const rows = declarations.filter(row => row.project_key === "wiki");
+  requireValid(rows.length <= 1);
+  const row = rows[0] ?? {};
+  if (rows.length && !recordsOnly(row)) {
+    requireValid(row.project_path === "projects/wiki" && repository && row.repository === repository);
+  }
+  const legacy = stateRoot("wiki", context);
+  const valid = value => validRecordsRoot(value, paths);
+  const selected = explicit.filter(value => value !== undefined);
+  for (const [source, key] of [[row, "records_root"], [settings, "wiki_records_root"]]) {
+    if (!Object.keys(source).some(name => name === key || name.startsWith(key + "_"))) continue;
+    const native = key + "_" + platform;
+    const local = Object.hasOwn(source, native);
+    const root = source[local ? native : key];
+    requireValid(valid(root));
+    selected.push(root);
+    break;
+  }
+  if (selected.length) {
+    requireValid(selected.every(value => valid(value) && paths.normalize(value) === value));
+    const roots = selected.map(value => paths.normalize(value));
+    if (roots.some(value => paths.relative(roots[0], value))) throw new Error("records-root-ambiguous");
+    return { root: roots[0], legacy, provenance: "explicit" };
+  }
+  const id = settings.vault_id;
+  if (Object.hasOwn(settings, "vault_id")) requireValid(typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id));
+  const seed = id === undefined ? nativePathKey(vault, paths) : "wiki-vault-id\0" + id;
+  const root = stateRoot("wiki-" + sha256Hex(seed).slice(0, 12), context);
+  requireValid(valid(root));
+  return { root, legacy, provenance: "default" };
+}
+
+export function wikiRecords(root, ...explicit) {
+  const vault = realpathSync.native(root);
+  const bytes = readBytes(safeVaultPath(vault, "projects/wiki/PROJECT.md"), 1024 * 1024);
+  const profile = parseFrontmatter(new TextDecoder("utf8", { fatal: true }).decode(bytes)).data;
+  const file = safeVaultPath(vault, note);
+  let document = { settings: {}, declarations: [] };
+  if (nodeInfo(file)) {
+    if (nodeInfo(path.join(vault, ".git"))) privateSafe(vault);
+    const contents = new TextDecoder("utf8", { fatal: true }).decode(readBytes(file, 1024 * 1024));
+    const invalid = [];
+    document = readBindingDocument(contents, vault, process.platform, invalid);
+    requireValid(!invalid.includes("wiki"));
+    requireValid(privateSettings(file, contents, document.settings));
+  }
+  return selfRecords(vault, profile, document.declarations, document.settings, nativeContext(),
+    [...explicit, process.env.RECORDS_ROOT, process.env.OPENSPEC_DELIVERY_RECORDS_ROOT]);
+}
+
+export function legacyState(binding) {
+  if (!binding.legacy || !path.relative(binding.root, binding.legacy)) return false;
+  if (!lstatSync(binding.legacy, { throwIfNoEntry: false })) return false;
+  assertUnlinkedPath(binding.legacy);
+  const dir = opendirSync(binding.legacy);
+  try { return Boolean(dir.readSync()); }
+  finally { dir.closeSync(); }
+}
+
+// Observe only after all canonical vaults have participated in discovery.
+export function fleetObservations() {
+  const groups = new Map();
+  const legacy = new Map();
+  const key = value => {
+    const file = path.resolve(value);
+    const canonical = lstatSync(file, { throwIfNoEntry: false }) ? realpathSync.native(file) : file;
+    return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+  };
+  return {
+    add(binding, alias, observe, collect) {
+      if (!validRecordsRoot(binding.root)) return collect();
+      observe("records_root", () => {
+        const id = key(binding.root);
+        if (!groups.has(id)) groups.set(id, []);
+        groups.get(id).push({ alias, observe, collect });
+        if (binding.legacy) legacy.set(path.resolve(binding.legacy), { binding, observe });
+      });
+    },
+    finish(diagnostics) {
+      for (const group of groups.values()) {
+        for (const entry of group) {
+          if (group.length === 1) entry.collect();
+          else entry.observe("records_root", () => {
+            throw new Error("records-root-shared");
+          });
+          if (group.length > 1) diagnostics.at(-1).peers = group.filter(peer => peer !== entry).map(peer => peer.alias);
+        }
+      }
+      for (const [id, { binding, observe }] of legacy) {
+        if (observe("legacy", () => !groups.has(key(id)) && legacyState(binding))) {
+          diagnostics.push({ project: "wiki", field: "records_root", severity: "advisory",
+            reason: "legacy-wiki-records-unattributed" });
+        }
+      }
+    },
+  };
 }
 
 const note = "_meta/local.md";
@@ -146,7 +266,10 @@ export function localSections(contents) {
     const key = line.split(":")[0];
     requireValid(!spans.has(key));
     consume();
-    if (key === "projects") {
+    if (/^(?:vault_id|wiki_records_root(?:_(?:linux|darwin|win32))?)$/.test(key)) {
+      requireValid(line.startsWith(key + ":"));
+      settings[key] = recordsScalar(line.slice(key.length + 1).trim());
+    } else if (key === "projects") {
       while (index < lines.length && lines[index].startsWith(" ")) consume();
       projects = lines.slice(first, index);
     } else if (line === "roles:") {

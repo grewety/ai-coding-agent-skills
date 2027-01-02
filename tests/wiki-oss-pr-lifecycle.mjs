@@ -218,26 +218,36 @@ async function runtime(t, version = "1.40.0") {
   const current = JSON.parse(await read(root, baseline));
   const owned = JSON.parse(await read(root, ownershipPath));
   const missing = version === "1.40.0" ? [lifecycle, fleet, local] : version === "1.41.0" ? [fleet, local] : version === "1.42.4" ? [local] : [];
-  if (version !== "1.49.0") missing.push(context);
-  missing.push(pitfalls);
+  if (!["1.49.0", "1.50.0"].includes(version)) missing.push(context);
+  if (version !== "1.50.0") missing.push(pitfalls);
+  assert.equal(runtimeNames.length, 39);
+  assert.equal(runtimePrePitfalls.length, 38);
+  if (!missing.length) {
+    const file = "scripts/local-config.mjs";
+    const previous = "// Synthetic predecessor\n" + await read(root, file);
+    await write(root, file, previous);
+    owned[file] = digest(previous);
+    current.manifest.find(entry => entry.path === file).sha256 = owned[file];
+  }
   for (const file of missing) delete owned[file];
   await write(root, ownershipPath, JSON.stringify(owned));
   const old = canonicalBaseline(current.manifest.filter(entry => !missing.includes(entry.path)));
   await write(root, baseline, JSON.stringify({ ...current, ...old, skill_version: version }, null, 2) + "\n");
   const preview = () => upgradeVault(root, { dryRun: true, replaceRuntime: true });
-  assert.throws(preview, /Unowned runtime path/);
+  if (missing.length) assert.throws(preview, /Unowned runtime path/);
   for (const file of missing) await rm(path.join(root, file));
   const result = preview();
   assert.equal(result.baseline.recorded.skill_version, version);
   for (const file of missing) assert.ok(result.changes.some(change => change.action === "create" && change.path === file));
   const upgraded = upgradeVault(root, { confirm: true, replaceRuntime: true, previewId: result.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.50.0");
+  assert.equal(upgraded.recorded.skill_version, "1.51.0");
   const next = JSON.parse(await read(root, ownershipPath));
   for (const file of [doctor, lifecycle, fleet, local, context, pitfalls]) assert.equal(next[file], digest(await read(root, file)));
   assert.deepEqual(preview().changes, []);
 }
 
 export async function testOssLifecycle(t) {
+  await t.test("intact 1.50.0 runtime upgrade", t => runtime(t, "1.50.0"));
   await t.test("pre-pitfalls runtime upgrade", t => runtime(t, "1.49.0"));
   await t.test("pre-context runtime upgrade", t => runtime(t, "1.43.0"));
   await t.test("pre-local-config runtime upgrade", t => runtime(t, "1.42.4"));

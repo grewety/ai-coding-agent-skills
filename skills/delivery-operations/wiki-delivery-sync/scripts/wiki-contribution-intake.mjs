@@ -5,14 +5,15 @@ import { evaluateReadiness } from "./wiki-oss-pr-lifecycle.mjs";
 export { evaluateReadiness, evaluateReReview, evaluateStalePr, parseTrustedActors } from "./wiki-oss-pr-lifecycle.mjs";
 
 import { mkdirSync, readdirSync, realpathSync, unlinkSync, lstatSync } from "node:fs";
-import { createPublicKey, verify } from "node:crypto";
+import { wikiRecords } from "./local-config.mjs";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { assertUnlinkedPath, parseFrontmatter, parseTrustedApprovers, projectRepository } from "./lib.mjs";
 import { standaloneRoots, resolveStore, mergeStoreOptions, readBindings } from "./scaffold-paths.mjs";
 import path from "node:path";
 import { git, gitCheckoutPaths, sha256Hex, validCalendarDate, validChangeId } from "./lib.mjs";
-import { privateRecordsRoot, publishBytes, readBytes, readPrivateJson, withPrivateRecordUpdate } from "./record-io.mjs";
+import { privateRecordsRoot, parseRecordJson, publishBytes, readBytes, readPrivateJson, withPrivateRecordUpdate } from "./record-io.mjs";
 import {
   maximum, hash, sha, positive, fields, requireEvidence, canonical, encode, attachments,
   validateManual, outputLimit, citations, decodeAnalysis, validateAnalysis, displayAnalysis,
@@ -299,14 +300,19 @@ function exists(file) {
   return Boolean(lstatSync(file, { throwIfNoEntry: false }));
 }
 
-export function admissionRoots(project, options = {}) {
+export function admissionRoots(project, options = {}, vault = options.vault) {
+  const { recordsRoot, configRoot } = resolveAdmission(project, options, vault);
+  return { recordsRoot, configRoot };
+}
+
+export function resolveAdmission(project, options, vault) {
   requireEvidence(typeof project === "string" && /^[a-z][a-z0-9-]*$/.test(project), "Invalid project");
   const env = process.env;
   const defaults = standaloneRoots(project, { paths: path, windows: process.platform === "win32",
     home: homedir(), absolute: v => typeof v === "string" && path.isAbsolute(v),
     get: key => key.startsWith("OPENSPEC_") ? undefined : env[key] });
   function resolve(kind, xdg, ...sources) {
-    if (env[xdg] !== undefined) {
+    if (xdg && env[xdg] !== undefined) {
       requireEvidence(path.isAbsolute(env[xdg]), "Invalid XDG root");
       sources.push(defaults[kind + "Root"]);
     }
@@ -326,11 +332,13 @@ export function admissionRoots(project, options = {}) {
     requireEvidence(new Set(roots).size <= 1, kind + "-root-ambiguous");
     return roots[0] ?? defaults[kind + "Root"];
   }
-  const recordsRoot = resolve("records", "XDG_STATE_HOME", options.recordsRoot, options["records-root"],
+  const wiki = project === "wiki" ? wikiRecords(vault, options.recordsRoot, options["records-root"]) : null;
+  const recordsRoot = wiki ? resolve("records", null, wiki.root) :
+    resolve("records", "XDG_STATE_HOME", options.recordsRoot, options["records-root"],
     env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT);
   const configRoot = resolve("config", "XDG_CONFIG_HOME", options.configRoot, options["config-root"],
     env.OPENSPEC_DELIVERY_CONFIG_ROOT);
-  return { recordsRoot, configRoot };
+  return { recordsRoot, configRoot, wiki };
 }
 
 // Match the Supervisor's scriptsDigest without importing another package.
@@ -375,8 +383,133 @@ export function intakeSignal(brief) {
       /^(?:github-(?:issue|pr)-\d+|external-manual-|intake-)/.test(value));
 }
 
+// Keep this inventory check identical in the independently installed Supervisor and wiki.
+function optionalDirectory(directory) {
+  let current = path.parse(directory).root;
+  for (const part of directory.slice(current.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    const info = lstatSync(current, { throwIfNoEntry: false });
+    if (!info) return false;
+    if (!info.isDirectory() || (process.platform !== "win32" && !(info.mode & 0o111))) {
+      throw new Error("Unverified records ancestor");
+    }
+  }
+  return true;
+}
+
+function wikiAbsence(vault, brief, records, legacy, config, explicit, structural = false) {
+  function verify(ok, message = "Unverified intake inventory") {
+    if (!ok) throw new Error(message);
+  }
+  const id = brief.change_id;
+  const source = brief.source_ref;
+  if (source !== undefined) verify(typeof source === "string" && source.trim());
+  const pinFile = path.join(config, "intake-runtime.json");
+  const validId = value => typeof value === "string" && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(value);
+  // A pre-creation source lookup has no change ID. Never accept a malformed supplied ID.
+  const sourceOnly = id === undefined && brief.type === undefined && brief.lane === undefined &&
+    (source !== undefined || brief.github_issue !== undefined);
+  verify(sourceOnly || validId(id), "Unverified brief identity");
+  const pinned = optionalDirectory(config) && lstatSync(pinFile, { throwIfNoEntry: false });
+  if (pinned) {
+    privateRecordsRoot(config);
+    const pin = readPrivateJson(pinFile, 65536);
+    if (!structural) verify(pin?.project === "wiki" && pin.vault === vault && pin.recordsRoot === records,
+      "Unverified records binding");
+  }
+  const absent = ok => verify(ok, "Missing intake markers");
+  if (!sourceOnly) for (const suffix of [".json", ".history.jsonl"]) {
+    absent(!lstatSync(path.join(config, "decision-" + id + suffix), { throwIfNoEntry: false }));
+  }
+  function checkSource(value) {
+    if (!sourceOnly) absent(value.change_id !== id);
+    if (value.source_ref !== undefined) {
+      verify(typeof value.source_ref === "string" && value.source_ref.trim());
+      absent(value.source_ref !== source);
+    }
+    if (["issue", "pr"].includes(value.kind)) {
+      verify(typeof value.repository === "string" && Number.isSafeInteger(value.number));
+      const url = "https://github.com/" + value.repository + (value.kind === "issue" ? "/issues/" : "/pull/") + value.number;
+      absent(![url, String(value.number)].includes(String(brief.github_issue)) &&
+        ![url, value.repository + "/" + value.kind + "/" + value.number].includes(source));
+    }
+  }
+  verify(legacy && records);
+  for (const root of new Set([records, legacy])) {
+    if (!optionalDirectory(root)) {
+      verify(root !== records || (!explicit && !pinned), "Unverified records root");
+      continue;
+    }
+    privateRecordsRoot(root);
+    const intake = path.join(root, "intake");
+    if (!optionalDirectory(intake)) {
+      verify(root !== records || !pinned, "Unverified intake inventory");
+      continue;
+    }
+    privateRecordsRoot(intake);
+    const collections = readdirSync(intake);
+    if (!collections.length && root !== records) continue;
+    verify(collections.every(name => ["decisions", "snapshots", "analyses"].includes(name)));
+    const snapshots = new Set();
+    const analyses = [];
+    for (const collection of collections) {
+      const dir = path.join(intake, collection);
+      privateRecordsRoot(dir);
+      const names = new Set(readdirSync(dir));
+      for (const name of names) {
+        const file = path.join(dir, name);
+        if (collection === "decisions") {
+          absent(name !== id + ".json");
+          const decision = readPrivateJson(file, 65536);
+          verify(decision?.project === "wiki" && validId(decision.change_id) &&
+            name === decision.change_id + ".json" && ["approved", "revoked"].includes(decision.status) &&
+            typeof decision.source_ref === "string");
+          checkSource(decision);
+          continue;
+        }
+        verify(/^[a-f0-9]{64}(\.refs)?\.json$/.test(name));
+        const digest = name.slice(0, 64);
+        if (name.endsWith(".refs.json")) {
+          verify(collection === "snapshots" && names.has(digest + ".json"));
+          const index = readPrivateJson(file, 1024 * 1024);
+          verify(index?.digest === digest && Array.isArray(index.refs) && index.refs.length);
+          const identities = new Set();
+          for (const row of index.refs) {
+            verify(/^[a-f0-9]{64}$/.test(row?.vault) && typeof row.project === "string" &&
+              validId(row.change_id) && Number.isFinite(Date.parse(row.observed_at)));
+            const identity = JSON.stringify([row.vault, row.project, row.change_id]);
+            verify(!identities.has(identity));
+            identities.add(identity);
+            checkSource(row);
+          }
+          continue;
+        }
+        const bytes = readBytes(file, 256 * 1024);
+        verify(createHash("sha256").update(bytes).digest("hex") === digest);
+        const value = parseRecordJson(bytes);
+        verify(value?.schema_version === 1);
+        checkSource(value);
+        if (collection === "analyses") {
+          verify(Array.isArray(value.evidence_refs) && value.evidence_refs.length);
+          analyses.push(value.snapshot_sha256);
+        } else {
+          verify(names.has(digest + ".refs.json") && ["manual", "issue", "pr"].includes(value.kind) &&
+            (value.kind !== "manual" || typeof value.source_ref === "string") && /^[a-f0-9]{64}$/.test(value.body_sha256));
+          snapshots.add(digest);
+        }
+      }
+    }
+    verify(analyses.every(digest => snapshots.has(digest)));
+    if (!structural) verify(pinned && root === records, "Unverified records binding");
+  }
+}
+
 export function legacyAbsence(root, project, brief, options, { structural = false } = {}) {
-  const { recordsRoot, configRoot } = admissionRoots(project, options);
+  const { recordsRoot, configRoot, wiki } = resolveAdmission(project, options, root);
+  if (wiki) {
+    return wikiAbsence(realpathSync.native(root), brief, recordsRoot, wiki.legacy, configRoot,
+      wiki.provenance !== "default", structural);
+  }
   const explicit = options.recordsRoot ?? options["records-root"] ?? process.env.RECORDS_ROOT ??
     process.env.OPENSPEC_DELIVERY_RECORDS_ROOT;
   if (!exists(recordsRoot)) {

@@ -55,6 +55,46 @@ export async function testFleet(t) {
   delete process.env.VAULT_STATE;
   process.env.XDG_STATE_HOME = join(root, "isolated");
   process.env.OPENSPEC_DELIVERY_RECORDS_ROOT = directory;
+  await t.test("wiki fleet suppresses both peers before reading shared records", async t => {
+    const previous = process.env.XDG_STATE_HOME;
+    t.after(() => { process.env.XDG_STATE_HOME = previous; });
+    process.env.XDG_STATE_HOME = await scratch(t);
+    const base = join(process.env.XDG_STATE_HOME, "openspec-delivery");
+    const clones = ["left", "right"].map(name => join(root, name, "same"));
+    const note = (vault, fields) => put(join(vault, "_meta/local.md"), "---\n" + fields + "\n---\n");
+    const inspect = () => readOnly(t, () => fleetStatus(clones.flatMap(value => ["--vault", value])));
+    for (const clone of clones) {
+      put(join(clone, "scripts/wiki.mjs"), "throw Error()");
+      put(join(clone, "projects/wiki/PROJECT.md"), "---\ntype: project\n---\n");
+      mkdir(join(clone, "projects/wiki/briefs/now"));
+      const store = join(base, "wiki-" + digest(nativePathKey(clone)).slice(0, 12));
+      mkdir(store);
+      privateFixtureDirectory(store);
+      if (clone === clones[0]) put(join(store, "inbox/private.md"), "secret");
+    }
+    const clean = inspect();
+    assert.deepEqual(clean.diagnostics, []);
+    assert.deepEqual(clean.wikis.map(w => w.projects[0].inbox.pending_notes), [1, 0]);
+    put(join(base, "wiki/inbox/old.md"), "secret");
+    const shared = join(base, "wiki-998b4bc20326");
+    put(join(shared, "inbox/hidden.md"), "secret");
+    put(join(clones[0], "projects/wiki/briefs/now/active.md"));
+    for (const fields of ["vault_id: alpha-01\nprojects: []",
+      "projects: " + JSON.stringify([{ project_key: "wiki", records_root: shared }])]) {
+      for (const clone of clones) note(clone, fields);
+      const result = inspect();
+      assert.equal(result.diagnostics.filter(d => d.reason === "legacy-wiki-records-unattributed").length, 1);
+      const collisions = result.diagnostics.filter(d => d.reason === "records-root-shared");
+      assert.deepEqual(collisions.map(d => d.peers), [[clones[1]], [clones[0]]]);
+      assert.doesNotMatch(JSON.stringify(result), /secret|alpha-01|998b4bc20326/);
+      assert.deepEqual(result.wikis.map(w => w.projects[0].lanes.now), [1, 0]);
+      for (const { projects: [row] } of result.wikis) {
+        assert.deepEqual([row.inbox.pending_notes, row.train, row.budget], [null, null, null]);
+      }
+    }
+    note(clones[0], "vault_id: INVALID\nprojects: []");
+    assert.equal(inspect().wikis[0].projects[0].train, null);
+  });
   mkdir(join(directory, "inbox"));
   privateFixtureDirectory(directory);
   put(join(vault, "scripts/wiki.mjs"), 'throw new Error("Never execute this file");');

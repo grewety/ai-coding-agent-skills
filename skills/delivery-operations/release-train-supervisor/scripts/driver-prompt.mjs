@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
+import { privateRecordsRoot, readPrivateJson, parseRecordJson, publishBytes, readBytes, verifyPrivateDirectory } from "./record-io.mjs";
 
 const promptLimit = 500;
 const recordLimit = 64 * 1024;
@@ -265,6 +265,258 @@ function intakeMarkers(brief) {
     /^(?:intake[-_]|source_issue_sha256$|evidence_sha256$|analysis_sha256$|reviewed_outcome$|review_revoked$)/.test(key));
 }
 
+// Keep this inventory check identical in the independently installed Supervisor and wiki.
+function optionalDirectory(directory) {
+  let current = path.parse(directory).root;
+  for (const part of directory.slice(current.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    const info = lstatSync(current, { throwIfNoEntry: false });
+    if (!info) return false;
+    if (!info.isDirectory() || (process.platform !== "win32" && !(info.mode & 0o111))) {
+      throw new Error("Unverified records ancestor");
+    }
+  }
+  return true;
+}
+
+function wikiAbsence(vault, brief, records, legacy, config, explicit, structural = false) {
+  function verify(ok, message = "Unverified intake inventory") {
+    if (!ok) throw new Error(message);
+  }
+  const id = brief.change_id;
+  const source = brief.source_ref;
+  if (source !== undefined) verify(typeof source === "string" && source.trim());
+  const pinFile = path.join(config, "intake-runtime.json");
+  const validId = value => typeof value === "string" && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(value);
+  // A pre-creation source lookup has no change ID. Never accept a malformed supplied ID.
+  const sourceOnly = id === undefined && brief.type === undefined && brief.lane === undefined &&
+    (source !== undefined || brief.github_issue !== undefined);
+  verify(sourceOnly || validId(id), "Unverified brief identity");
+  const pinned = optionalDirectory(config) && lstatSync(pinFile, { throwIfNoEntry: false });
+  if (pinned) {
+    privateRecordsRoot(config);
+    const pin = readPrivateJson(pinFile, 65536);
+    if (!structural) verify(pin?.project === "wiki" && pin.vault === vault && pin.recordsRoot === records,
+      "Unverified records binding");
+  }
+  const absent = ok => verify(ok, "Missing intake markers");
+  if (!sourceOnly) for (const suffix of [".json", ".history.jsonl"]) {
+    absent(!lstatSync(path.join(config, "decision-" + id + suffix), { throwIfNoEntry: false }));
+  }
+  function checkSource(value) {
+    if (!sourceOnly) absent(value.change_id !== id);
+    if (value.source_ref !== undefined) {
+      verify(typeof value.source_ref === "string" && value.source_ref.trim());
+      absent(value.source_ref !== source);
+    }
+    if (["issue", "pr"].includes(value.kind)) {
+      verify(typeof value.repository === "string" && Number.isSafeInteger(value.number));
+      const url = "https://github.com/" + value.repository + (value.kind === "issue" ? "/issues/" : "/pull/") + value.number;
+      absent(![url, String(value.number)].includes(String(brief.github_issue)) &&
+        ![url, value.repository + "/" + value.kind + "/" + value.number].includes(source));
+    }
+  }
+  verify(legacy && records);
+  for (const root of new Set([records, legacy])) {
+    if (!optionalDirectory(root)) {
+      verify(root !== records || (!explicit && !pinned), "Unverified records root");
+      continue;
+    }
+    privateRecordsRoot(root);
+    const intake = path.join(root, "intake");
+    if (!optionalDirectory(intake)) {
+      verify(root !== records || !pinned, "Unverified intake inventory");
+      continue;
+    }
+    privateRecordsRoot(intake);
+    const collections = readdirSync(intake);
+    if (!collections.length && root !== records) continue;
+    verify(collections.every(name => ["decisions", "snapshots", "analyses"].includes(name)));
+    const snapshots = new Set();
+    const analyses = [];
+    for (const collection of collections) {
+      const dir = path.join(intake, collection);
+      privateRecordsRoot(dir);
+      const names = new Set(readdirSync(dir));
+      for (const name of names) {
+        const file = path.join(dir, name);
+        if (collection === "decisions") {
+          absent(name !== id + ".json");
+          const decision = readPrivateJson(file, 65536);
+          verify(decision?.project === "wiki" && validId(decision.change_id) &&
+            name === decision.change_id + ".json" && ["approved", "revoked"].includes(decision.status) &&
+            typeof decision.source_ref === "string");
+          checkSource(decision);
+          continue;
+        }
+        verify(/^[a-f0-9]{64}(\.refs)?\.json$/.test(name));
+        const digest = name.slice(0, 64);
+        if (name.endsWith(".refs.json")) {
+          verify(collection === "snapshots" && names.has(digest + ".json"));
+          const index = readPrivateJson(file, 1024 * 1024);
+          verify(index?.digest === digest && Array.isArray(index.refs) && index.refs.length);
+          const identities = new Set();
+          for (const row of index.refs) {
+            verify(/^[a-f0-9]{64}$/.test(row?.vault) && typeof row.project === "string" &&
+              validId(row.change_id) && Number.isFinite(Date.parse(row.observed_at)));
+            const identity = JSON.stringify([row.vault, row.project, row.change_id]);
+            verify(!identities.has(identity));
+            identities.add(identity);
+            checkSource(row);
+          }
+          continue;
+        }
+        const bytes = readBytes(file, 256 * 1024);
+        verify(createHash("sha256").update(bytes).digest("hex") === digest);
+        const value = parseRecordJson(bytes);
+        verify(value?.schema_version === 1);
+        checkSource(value);
+        if (collection === "analyses") {
+          verify(Array.isArray(value.evidence_refs) && value.evidence_refs.length);
+          analyses.push(value.snapshot_sha256);
+        } else {
+          verify(names.has(digest + ".refs.json") && ["manual", "issue", "pr"].includes(value.kind) &&
+            (value.kind !== "manual" || typeof value.source_ref === "string") && /^[a-f0-9]{64}$/.test(value.body_sha256));
+          snapshots.add(digest);
+        }
+      }
+    }
+    verify(analyses.every(digest => snapshots.has(digest)));
+    if (!structural) verify(pinned && root === records, "Unverified records binding");
+  }
+}
+
+function wikiHeader(file, privateNote = false) {
+  const bytes = readBytes(file, 1024 * 1024);
+  const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  need(header, "Unverified wiki header");
+  const fields = Object.create(null);
+  let rows;
+  let section;
+  for (const line of header[1].split(/\r?\n/)) {
+    const field = /^(  - |    |)([a-z_0-9]+):\s*(.*)$/.exec(line);
+    if (!field && !privateNote) {
+      need(!/^\s*(?:intake[-_]|source_ref|github_issue|project_key|type|repo(?:sitory)?)\b/.test(line),
+        "Ambiguous wiki identity");
+      continue;
+    }
+    if (privateNote && line.startsWith(" ") && ["roles", "downstream_wikis"].includes(section)) continue;
+    need(field, "Invalid private wiki settings");
+    const [, indent, name, raw] = field;
+    if (!indent) {
+      section = name;
+      if (privateNote) need(/^(projects|roles|downstream_wikis|hub_wiki|vault_id|wiki_records_root(?:_win32|_linux|_darwin)?)$/.test(name),
+        "Unknown private wiki setting");
+    }
+    if (indent && section !== "projects") {
+      need(!privateNote, "Invalid private wiki settings");
+      continue;
+    }
+    if (indent === "  - ") rows.push(Object.create(null));
+    const target = indent ? rows.at(-1) : fields;
+    need(target && !Object.hasOwn(target, name) && name !== "__proto__", "Duplicate wiki field");
+    if (name === "projects" && !indent) {
+      rows = raw ? parseRecordJson(Buffer.from(raw)) : [];
+      need(Array.isArray(rows) && (!raw || JSON.stringify(rows) === raw), "Invalid wiki bindings");
+      fields.projects = rows;
+    } else {
+      target[name] = raw.startsWith('"') ? JSON.parse(raw) :
+        raw.startsWith("'") && raw.endsWith("'") ? raw.slice(1, -1).replaceAll("''", "'") : raw;
+    }
+  }
+  if (privateNote) {
+    need(rows && rows.every(row => typeof row?.project_key === "string") &&
+      new Set(rows.map(row => row.project_key)).size === rows.length, "Unverified wiki bindings");
+    if (Object.keys(fields).length > 1) {
+      need(readBytes(file, 1024 * 1024, { ownerOnly: true }).equals(bytes), "Private settings changed");
+    }
+  }
+  return fields;
+}
+
+function wikiRoot(sources, fallback, kind) {
+  const values = sources.filter(value => value !== undefined);
+  const paths = (values.length ? values : [fallback]).map(value => {
+    need(typeof value === "string" && path.isAbsolute(value) && !control.test(value) && !value.includes("\x60") &&
+      path.normalize(value) === value, "Invalid admission root");
+    return optionalDirectory(value) ? realpathSync.native(value) : value;
+  });
+  need(paths.every(value => !path.relative(paths[0], value)), kind + "-root-ambiguous");
+  return paths[0];
+}
+
+function wikiStores(options, state, config) {
+  const { admission, change } = options;
+  const vault = options.vault ?? admission?.vault;
+  need(typeof vault === "string" && path.isAbsolute(vault) && realpathSync.native(vault) === vault &&
+    (!admission || vault === admission.vault), "Missing or unverified wiki vault");
+  const profile = wikiHeader(path.join(vault, "projects/wiki/PROJECT.md"));
+  need(profile.type === "project" && [undefined, "wiki"].includes(profile.project_key) &&
+    (!profile.repo || !profile.repository || profile.repo === profile.repository), "Invalid wiki profile");
+  const local = path.join(vault, "_meta/local.md");
+  const present = optionalDirectory(path.dirname(local)) && lstatSync(local, { throwIfNoEntry: false });
+  if (present && lstatSync(path.join(vault, ".git"), { throwIfNoEntry: false })) {
+    const git = args => execFileSync("git", ["-C", vault, ...args, "--", "_meta/local.md"], {
+      encoding: "utf8", timeout: 5000, windowsHide: true,
+      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+    });
+    need(!git(["ls-files", "--stage"]) && !git(["check-ignore", "--quiet"]), "Unverified private settings");
+  }
+  const settings = present ? wikiHeader(local, true) : {};
+  const row = settings.projects?.find(item => item.project_key === "wiki") ?? {};
+  if (row.project_key) {
+    const keys = Object.keys(row);
+    const recordsOnly = keys.some(name => name.startsWith("records_root")) &&
+      keys.every(name => /^(project_key|project_path|records_root(?:_linux|_win32|_darwin)?)$/.test(name));
+    const checkout = row["repository_root_" + process.platform] ?? row.repository_root;
+    need(recordsOnly || (row.repository && row.project_path === "projects/wiki" && path.isAbsolute(checkout ?? "")),
+      "Invalid wiki self-binding");
+  }
+  need([undefined, "projects/wiki"].includes(row.project_path) &&
+    (!row.repository || row.repository === (profile.repo ?? profile.repository)), "Invalid wiki binding");
+  const env = process.env;
+  const explicit = [options.recordsRoot, admission?.recordsRoot, env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT];
+  for (const [source, key] of [[row, "records_root"], [settings, "wiki_records_root"]]) {
+    if (!Object.keys(source).some(name => name === key || name.startsWith(key + "_"))) continue;
+    const native = key + "_" + process.platform;
+    const value = source[Object.hasOwn(source, native) ? native : key];
+    need(typeof value === "string", "Unavailable wiki records binding");
+    explicit.push(value);
+    break;
+  }
+  const supplied = explicit.some(value => value !== undefined);
+  const id = settings.vault_id;
+  need(supplied || id === undefined || (typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id)), "Invalid vault_id");
+  const seed = id === undefined ? vault : "wiki-vault-id\0" + id;
+  const key = "wiki-" + createHash("sha256").update(seed).digest("hex").slice(0, 12);
+  const xdg = env.XDG_STATE_HOME;
+  const useXdg = xdg && path.isAbsolute(xdg);
+  const base = path.join(useXdg ? xdg : state, "openspec-delivery");
+  const store = name => path.join(base, name, process.platform === "win32" && !useXdg ? "state" : "");
+  const records = wikiRoot(explicit, store(key), "records");
+  const fallback = path.join(env.XDG_CONFIG_HOME ?? config, "openspec-delivery", "wiki");
+  const configRoot = wikiRoot([options.configRoot, admission?.configRoot, env.OPENSPEC_DELIVERY_CONFIG_ROOT,
+    env.XDG_CONFIG_HOME === undefined ? undefined : fallback], fallback, "config");
+  let signal = false;
+  const brief = { ...options.brief, change_id: change };
+  for (const lane of ["now", "next", "later", "parked", "contributed"]) {
+    const dir = path.join(vault, "projects/wiki/briefs", lane);
+    const file = path.join(dir, change + ".md");
+    if (!optionalDirectory(dir) || !lstatSync(file, { throwIfNoEntry: false })) continue;
+    const data = wikiHeader(file);
+    need(data.change_id === change, "Unverified wiki brief");
+    signal ||= intakeMarkers(data);
+    for (const name of ["source_ref", "github_issue"]) {
+      if (data[name] === undefined) continue;
+      need(brief[name] === undefined || brief[name] === data[name], "Conflicting wiki source");
+      brief[name] = data[name];
+    }
+  }
+  if (!admission) wikiAbsence(vault, brief, records, store("wiki"), configRoot, supplied);
+  return { signal, roots: admission ? [records] : [], configRoot };
+}
+
 function associatedRoots(options) {
   const { change, recordsRoot, admission } = options;
   const env = process.env;
@@ -273,6 +525,7 @@ function associatedRoots(options) {
   const config = windows ? env.APPDATA ?? path.join(homedir(), "AppData", "Roaming") : path.join(homedir(), ".config");
   const project = options.project ?? admission?.project;
   need(!admission?.project || project === admission.project, "Conflicting admission project");
+  if (project === "wiki") return wikiStores(options, local, config);
   const explicit = new Set([recordsRoot, env.RECORDS_ROOT, env.OPENSPEC_DELIVERY_RECORDS_ROOT, admission?.recordsRoot]);
   const candidates = new Set(explicit);
   for (const dir of projectDirectories(env.XDG_STATE_HOME ?? local, project)) {
@@ -308,8 +561,9 @@ export function verifyPlanningTransport(prompt, options = {}) {
   const { change, admission, agent } = options;
   const required = admission !== undefined || intakeMarkers(options.brief) ||
     /^(?:github-(?:issue|pr)-\d+-|external-manual-|intake-)/.test(change);
+  if ((options.project ?? admission?.project) === "wiki") need(changeId.test(change), "Missing wiki change identity");
   if (!required && !changeId.test(change)) return;
-  const { signal, roots } = associatedRoots(options);
+  const { signal, roots, configRoot } = associatedRoots(options);
   if (!required && !signal && !roots.length) return;
   need(admission && changeId.test(change) && admission.change === change && admission.project &&
     typeof admission.vault === "string" && path.isAbsolute(admission.vault), "Missing contribution admission context");
@@ -318,7 +572,7 @@ export function verifyPlanningTransport(prompt, options = {}) {
   const args = [fileURLToPath(new URL("./contribution-admission.mjs", import.meta.url)), "--preflight",
     "--change", change, "--project", admission.project, "--vault", admission.vault];
   if (records) args.push("--records-root", records);
-  if (admission.configRoot) args.push("--config-root", admission.configRoot);
+  if (admission.configRoot ?? configRoot) args.push("--config-root", admission.configRoot ?? configRoot);
   if (admission.online === true) args.push("--online");
   let input;
   if (admission.manualConfirmation !== undefined) {

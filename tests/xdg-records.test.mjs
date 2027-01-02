@@ -12,6 +12,166 @@ import { finishScratch, pruneRecords, repositoryRecords } from "../skills/softwa
 import { captureGateBundle, captureGates } from "../skills/software-development/openspec-delivery/scripts/evidence-cli.mjs";
 import { sha256, stableJson } from "../skills/software-development/openspec-delivery/scripts/evidence-retention.mjs";
 
+test("wiki records agree across private identities, canonical vaults and isolated Supervisor dispatch", async t => {
+  const { exampleId, privateFixtureDirectory, scratch, skills, loadWiki } = await import("./delivery-operations-fixture.mjs");
+  const { wikiRecords, selfRecords } = await loadWiki("local-config");
+  const { admissionRoots, legacyAbsence } = await loadWiki("wiki-contribution-intake");
+  const { checkIssueIntakeAdmission } = await loadWiki("wiki-issue-intake");
+  const { cpSync, renameSync } = await import("node:fs");
+  const installed = await scratch(t);
+  cpSync(new URL("release-train-supervisor/scripts", skills), installed, { recursive: true });
+  const { pathToFileURL } = await import("node:url");
+  const { verifyPlanningTransport } = await import(pathToFileURL(path.join(installed, "driver-prompt.mjs")));
+  const original = process.env;
+  const home = privateFixtureDirectory(await scratch(t));
+  process.env = { ...original, XDG_STATE_HOME: home, XDG_CONFIG_HOME: path.join(home, "cfg") };
+  t.after(() => { process.env = original; });
+  for (const key of ["RECORDS_ROOT", "OPENSPEC_DELIVERY_RECORDS_ROOT", "OPENSPEC_DELIVERY_CONFIG_ROOT"]) delete process.env[key];
+  const base = path.join(home, "openspec-delivery");
+  const legacy = path.join(base, "wiki");
+  const expected = path.join(base, "wiki-998b4bc20326");
+  const explicit = privateFixtureDirectory(await scratch(t));
+  let vault = path.join(home, "original");
+  mkdirSync(path.join(vault, "projects/wiki"), { recursive: true });
+  mkdirSync(path.join(vault, "_meta"));
+  const profile = path.join(vault, "projects/wiki/PROJECT.md");
+  writeFileSync(profile, "---\ntype: project\n---\n");
+  const local = fields => writeFileSync(path.join(vault, "_meta/local.md"), "---\n" + fields + "\n---\n", { mode: 0o600 });
+  const brief = { change_id: exampleId, slug: "maintenance" };
+  const dispatch = (extra = {}) => verifyPlanningTransport("ordinary", {
+    change: exampleId, project: "wiki", vault, openspec_mode: "none", ...extra,
+  });
+  assert.throws(() => dispatch({ vault: undefined }), /vault/);
+  assert.throws(() => dispatch({ vault: home }));
+  assert.equal(wikiRecords(vault).root, path.join(base, "wiki-" + sha256(vault).slice(0, 12)));
+  const alias = path.join(home, "alias");
+  symlinkSync(vault, alias, process.platform === "win32" ? "junction" : "dir");
+  assert.deepEqual(wikiRecords(alias), wikiRecords(vault));
+  for (const id of ["", "UPPER", "a".repeat(65)]) {
+    local("projects: []\nvault_id: " + id);
+    assert.throws(() => wikiRecords(vault));
+    assert.throws(() => dispatch());
+  }
+  for (const identity of ["", "\nvault_id: alpha-01"]) {
+    local("projects: []" + identity);
+    for (const key of ["recordsRoot", "RECORDS_ROOT", "OPENSPEC_DELIVERY_RECORDS_ROOT"]) {
+      const options = key === "recordsRoot" ? { recordsRoot: explicit } : {};
+      if (key !== "recordsRoot") process.env[key] = explicit;
+      assert.equal(admissionRoots("wiki", options, vault).recordsRoot, explicit);
+      legacyAbsence(vault, "wiki", brief, options);
+      dispatch(options);
+      assert.throws(() => admissionRoots("wiki", { ...options, "records-root": home }, vault), /records-root-ambiguous/);
+      if (key !== "recordsRoot") delete process.env[key];
+    }
+  }
+  assert.equal(wikiRecords(vault).root, expected);
+  renameSync(vault, path.join(home, "moved"));
+  vault = path.join(home, "moved");
+  assert.equal(wikiRecords(vault).root, expected);
+  dispatch();
+  const decision = root => {
+    const dir = path.join(root, "intake/decisions");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const folder of [root, path.dirname(dir), dir]) privateFixtureDirectory(folder);
+    const file = path.join(dir, exampleId + ".json");
+    writeFileSync(file, JSON.stringify({ project: "wiki", change_id: exampleId, status: "revoked", source_ref: "report" }));
+    return file;
+  };
+  const scopedFile = decision(expected);
+  assert.throws(() => dispatch(), /Missing intake markers/);
+  assert.throws(() => legacyAbsence(vault, "wiki", brief, {}), /Missing intake markers/);
+  rmSync(scopedFile);
+  renameSync(path.join(expected, "intake"), path.join(home, "retained"));
+  const file = decision(legacy);
+  assert.throws(() => dispatch(), /Missing intake markers/);
+  assert.equal(checkIssueIntakeAdmission(vault, "wiki", brief), "intake-review-required");
+  assert.throws(() => legacyAbsence(vault, "wiki", brief, {}), /Missing intake markers/);
+  const other = "other-" + exampleId.slice(-26);
+  writeFileSync(file, JSON.stringify({ project: "wiki", change_id: other, status: "revoked", source_ref: "report" }));
+  renameSync(file, path.join(path.dirname(file), other + ".json"));
+  assert.throws(() => dispatch({ brief: { source_ref: "report" } }), /Missing intake markers/);
+  assert.throws(() => legacyAbsence(vault, "wiki", { ...brief, source_ref: "report" }, {}), /Missing intake markers/);
+  local("projects: " + JSON.stringify([{ project_key: "wiki", records_root: legacy }]));
+  assert.equal(admissionRoots("wiki", {}, vault).recordsRoot, legacy);
+  assert.throws(() => dispatch({ recordsRoot: explicit }), /records-root-ambiguous/);
+  const cfg = path.join(process.env.XDG_CONFIG_HOME, "openspec-delivery/wiki");
+  mkdirSync(cfg, { recursive: true, mode: 0o700 });
+  privateFixtureDirectory(cfg);
+  writeFileSync(path.join(cfg, "intake-runtime.json"), JSON.stringify({ project: "wiki", vault, recordsRoot: legacy }));
+  dispatch();
+  legacyAbsence(vault, "wiki", brief, {});
+  writeFileSync(file, "{");
+  assert.throws(() => dispatch());
+  assert.throws(() => legacyAbsence(vault, "wiki", brief, {}));
+  for (const platform of ["linux", "win32", "darwin"]) {
+    const windows = platform === "win32";
+    const paths = windows ? path.win32 : path.posix;
+    const home = windows ? win("C:/Users/Alice") : fixture.home;
+    const context = { paths, platform, windows, home, absolute: v => Boolean(v && paths.isAbsolute(v)), get: () => undefined };
+    const resolve = (row, settings) => selfRecords(home, { type: "project" }, row ? [{ project_key: "wiki", ...row }] : [],
+      { vault_id: "alpha-01", ...settings }, context).root;
+    assert.equal(resolve(), paths.join(home, windows ? "AppData/Local" : ".local/state",
+      "openspec-delivery/wiki-998b4bc20326", windows ? "state" : ""));
+    const native = paths.join(home, "native");
+    assert.equal(resolve({ records_root: home, ["records_root_" + platform]: native }), native);
+    assert.equal(resolve(null, { wiki_records_root: home, ["wiki_records_root_" + platform]: native }), native);
+    assert.equal(resolve({ records_root: home }, { wiki_records_root: native }), home);
+    assert.throws(() => resolve({ records_root: home, ["records_root_" + platform]: "" }));
+    assert.throws(() => resolve({ [windows ? "records_root_linux" : "records_root_win32"]: native }, { wiki_records_root: home }));
+  }
+});
+
+test("wiki runtime and admission use the same vault without hiding legacy holds", async t => {
+  const { boot, gitIn, loadWiki, privateFixtureDirectory, scratch, run, read } = await import("./delivery-operations-fixture.mjs");
+  const { initVault } = await loadWiki("scaffold");
+  const { briefNew, briefMove } = await loadWiki("wiki-briefs");
+  const { checkVault, doctor } = await loadWiki("wiki-check");
+  const { runGrooming } = await loadWiki("wiki-brief-grooming");
+  const { wikiRecords } = await loadWiki("local-config");
+  const original = process.env;
+  const home = await scratch(t);
+  process.env = { ...original, XDG_STATE_HOME: home, XDG_CONFIG_HOME: path.join(home, "cfg") };
+  t.after(() => { process.env = original; });
+  for (const key of ["RECORDS_ROOT", "OPENSPEC_DELIVERY_RECORDS_ROOT", "OPENSPEC_DELIVERY_CONFIG_ROOT"]) delete process.env[key];
+  const vault = await scratch(t);
+  gitIn(vault, "init", "-qb", "main");
+  boot(initVault, vault);
+  const project = "wiki";
+  const change = briefNew(vault, { project, title: "Ordinary", slug: "maintenance", lane: "later" });
+  const values = { project, "change-id": change };
+  const pathToBrief = "projects/wiki/briefs/later/" + change + ".md";
+  const before = await read(vault, pathToBrief);
+  const { root, legacy } = wikiRecords(vault);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  privateFixtureDirectory(root);
+  const cli = path.join(vault, "scripts/wiki.mjs");
+  run(process.execPath, [cli, "runtime-state", "--project", project, "--change-id", change],
+    { input: JSON.stringify({ checks: "vault-only" }), stdio: ["pipe", "pipe", "pipe"] });
+  assert.match(run(process.execPath, [cli, "view"]), /vault-only/);
+  assert.match(await read(root, "changes/" + change + "/runtime-state.json"), /vault-only/);
+  assert.equal(existsSync(legacy), false);
+  const advisory = () => doctor(vault).checks.filter(check => check.name === "legacy-wiki-records-unattributed");
+  assert.equal(advisory().length, 0);
+  const snapshots = path.join(legacy, "intake/snapshots");
+  mkdirSync(snapshots, { recursive: true, mode: 0o700 });
+  for (const dir of [legacy, path.dirname(snapshots), snapshots]) privateFixtureDirectory(dir);
+  const { storeEvidence } = await loadWiki("wiki-contribution-intake");
+  const { encode } = await loadWiki("wiki-contribution-verify");
+  const evidence = encode({ schema_version: 1, kind: "manual", source_ref: "report", body_sha256: sha256("sample") });
+  storeEvidence({ recordsRoot: legacy })(evidence, vault, project, change);
+  assert.equal(advisory().length, 1);
+  assert.ok(checkVault(vault).some(row => row.message === "Missing intake markers"));
+  assert.throws(() => briefMove(vault, { ...values, lane: "next" }), /intake-review-required/);
+  assert.throws(() => runGrooming(vault, { positionals: ["brief-reprioritize"], values: { ...values, priority: "1" } },
+    ["project", "change-id", "priority"]), /Missing intake markers/);
+  assert.equal(await read(vault, pathToBrief), before);
+  if (process.platform !== "win32") {
+    chmodSync(snapshots, 0o000);
+    try { assert.throws(() => briefMove(vault, { ...values, lane: "now" }), /intake-review-required/); }
+    finally { chmodSync(snapshots, 0o700); }
+  }
+});
+
 const day = 86_400_000;
 const win = (value) => value.replaceAll("/", "\\");
 const fixture = { project: "demo", change: "sample", exists: () => false, home: "/home/alice", env: {} };

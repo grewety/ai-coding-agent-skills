@@ -844,7 +844,12 @@ fixtureTest("Decision Gate CLI and Hermes reference preserve private bindings an
     const env = process.env;
     try {
       process.env = { ...env, XDG_STATE_HOME: home, XDG_CONFIG_HOME: home };
-      const dispatch = project => verifyPlanningTransport("ordinary", { change: exampleId, project, openspec_mode: "none" });
+      const vault = await scratch(t);
+      await mkdir(path.join(vault, "projects/wiki"), { recursive: true });
+      await write(vault, "projects/wiki/PROJECT.md", "---\ntype: project\n---\n");
+      const dispatch = project => verifyPlanningTransport("ordinary", {
+        change: exampleId, project, openspec_mode: "none", vault: project === "wiki" ? vault : undefined,
+      });
       dispatch("wiki");
       dispatch();
       assert.throws(() => dispatch("other"));

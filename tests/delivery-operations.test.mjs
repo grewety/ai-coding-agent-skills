@@ -8,7 +8,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFi
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import {
-  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateNote, read,
+  boot, commitFixture, date, digest, exampleId, exists, gitIn, loadWiki, markdown, privateFixtureDirectory, privateNote, read,
   registerProject, removeScratch, repoPair, run, scratch, seedExistingBrief, skills, snapshotFiles, wiki,
   wikiCli, write,
 } from "./delivery-operations-fixture.mjs";
@@ -228,7 +228,7 @@ fixtureTest("1.8.1 pre-claims baseline remains upgradeable with local content in
   preview = upgradeVault(root, { dryRun: true });
   assert.equal(preview.changes.length, 0);
   const upgraded = upgradeVault(root, { confirm: true, previewId: preview.previewId });
-  assert.equal(upgraded.recorded.skill_version, "1.50.0");
+  assert.equal(upgraded.recorded.skill_version, "1.51.0");
   assert.equal(await read(root, "private-notes.md"), "Keep this adopter note.\n");
   assert.ok(JSON.parse(await read(root, runtimePath))[claimPath]);
 });
@@ -471,11 +471,14 @@ fixtureTest("project registration rejects nested verified roots and allows sibli
     const saved = { ...process.env };
     try {
       for (const key of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "OPENSPEC_DELIVERY_RECORDS_ROOT"]) delete process.env[key];
+      const vault = await scratch(t);
+      await mkdir(path.join(vault, "projects/wiki"), { recursive: true });
+      await write(vault, "projects/wiki/PROJECT.md", "---\ntype: project\n---\n");
       process.env.RECORDS_ROOT = a;
       process.env.OPENSPEC_DELIVERY_CONFIG_ROOT = b;
-      assert.deepEqual(admissionRoots("wiki", { recordsRoot: a, configRoot: b }), { recordsRoot: a, configRoot: b });
-      assert.throws(() => admissionRoots("wiki", { recordsRoot: b }), /records-root-ambiguous/);
-      assert.throws(() => admissionRoots("wiki", { configRoot: a }), /config-root-ambiguous/);
+      assert.deepEqual(admissionRoots("wiki", { vault, recordsRoot: a, configRoot: b }), { recordsRoot: a, configRoot: b });
+      assert.throws(() => admissionRoots("wiki", { vault, recordsRoot: b }), /records-root-ambiguous/);
+      assert.throws(() => admissionRoots("wiki", { vault, configRoot: a }), /config-root-ambiguous/);
     } finally {
       for (const key of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "OPENSPEC_DELIVERY_RECORDS_ROOT",
         "RECORDS_ROOT", "OPENSPEC_DELIVERY_CONFIG_ROOT"]) {
@@ -2257,6 +2260,26 @@ async function testContext(t) {
     await mkdir(records, { mode: 0o700 });
     const script = path.join(vault, "scripts/wiki.mjs");
     const env = await contextPackages(root);
+    await t.test("named and all-project views observe only their own wiki pause", async t => {
+      const other = await scratch(t);
+      gitIn(other, "init", "-qb", "main");
+      boot(initVault, other);
+      const state = path.join(root, "independent-state");
+      const isolated = { ...env, XDG_STATE_HOME: state };
+      delete isolated.RECORDS_ROOT;
+      delete isolated.OPENSPEC_DELIVERY_RECORDS_ROOT;
+      for (const target of [vault, other]) {
+        const store = path.join(state, "openspec-delivery", "wiki-" + digest(target).slice(0, 12));
+        await mkdir(store, { recursive: true, mode: 0o700 });
+        privateFixtureDirectory(store);
+        if (target === vault) await write(store, "wave-train.pause", "");
+        for (const selector of ["wiki", "all"]) {
+          const result = JSON.parse(run(process.execPath, [script, "context", "--root", target,
+            "--project", selector, "--stage", "boot", "--json"], { env: isolated }));
+          assert.equal(result.projects.find(entry => entry.project === "wiki").paused, target === vault);
+        }
+      }
+    });
     const invoke = (...args) => run(process.execPath, [script, "context", "--root", vault, "--records-root", records, ...args], { env });
     const query = (stage, project = "alpha", ...args) =>
       JSON.parse(invoke("--stage", stage, "--project", project, "--json", ...args));
@@ -2308,7 +2331,7 @@ async function testContext(t) {
       const { pathToFileURL } = await import("node:url");
       const guarded = run(process.execPath, ["--import", pathToFileURL(guard).href, script, "context",
         "--project", "alpha", "--stage", "dispatch", "--records-root", records, "--json"], { env });
-      assert.equal(JSON.parse(guarded).complete, true);
+      assert.equal(JSON.parse(guarded).complete, true, JSON.stringify(JSON.parse(guarded).missingInputs));
     }
     await rm(guard);
     const references = new Map();

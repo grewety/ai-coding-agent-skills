@@ -21,7 +21,7 @@ const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.dirname(moduleDir);
 const baselineDir = "_meta/baseline";
 // The runtime also runs from starter ZIPs and vaults that do not contain SKILL.md.
-const skillVersion = "1.50.0";
+const skillVersion = "1.51.0";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // Return a private setup example only. Never read credentials or install a client plugin.
@@ -824,13 +824,14 @@ export function addProject(root, { project, repository, repositoryRoot, reposito
   const selected = existing ?? binding;
   const previous = JSON.stringify(selected);
   mergeStoreOptions(selected, options);
-  mergeRecordsRoot(selected, declarations[bindings.indexOf(existing)], options.recordsRoot);
+  mergeRecordsRoot(selected, declarations.find(row => row.project_key === project), options.recordsRoot);
   let profile = {};
   const migrateHost = Boolean(existing && repositoryHost && !existing.repository_host);
   if (migrateHost) existing.repository_host = selectedHost;
+  if (!existing && declarations.some(row => row.project_key === project)) throw new Error("Conflicting private bindings");
   if (!existing) declarations.push(binding);
   else {
-    const declared = declarations[bindings.indexOf(existing)];
+    const declared = declarations.find(row => row.project_key === project);
     if (migrateHost) declared.repository_host = selectedHost;
     if (options.openspecStore !== undefined) declared.openspec_store = options.openspecStore;
     if (options.openspecStoreRoot !== undefined && !Object.hasOwn(declared, "openspec_store_root_" + process.platform)) {

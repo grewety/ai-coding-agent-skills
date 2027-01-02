@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -7,7 +8,7 @@ import {
 } from "./lib.mjs";
 import { readBytes, readPrivateJson, publishBytes } from "./record-io.mjs";
 import {
-  canonical, requireEvidence, admissionRoots, admissionTuple, intakeSignal, legacyAbsence, operatorDecision, readAdmission,
+  canonical, requireEvidence, admissionRoots, resolveAdmission, admissionTuple, intakeSignal, legacyAbsence, operatorDecision, readAdmission,
   boundSnapshot, manualKeys, manualEvidence, pruneEvidence, pullSnapshot, selectComments, snapshot, storeEvidence,
 } from "./wiki-contribution-intake.mjs";
 import { locateActiveBrief, projectFile, readLaneBriefs, readShippedBriefs, requireProject } from "./wiki-briefs.mjs";
@@ -384,6 +385,20 @@ function captureHold(number, error) {
 
 export function issueIntake(root, options, { gh = ghJson } = {}) {
   const project = requireProject(root, options.project, "issue-intake");
+  let lookupError;
+  if (project === "wiki") {
+    try {
+      const { recordsRoot, wiki } = resolveAdmission(project, options, root);
+      if (wiki.provenance === "default" && !lstatSync(recordsRoot, { throwIfNoEntry: false })) {
+        lookupError = new Error("Set a normalized absolute RECORDS_ROOT outside Git");
+      }
+      options = { ...options, "records-root": recordsRoot };
+    } catch (error) {
+      if (options.write || options.manual || error.message !== "records-root-ambiguous" ||
+          !options["records-root"] || lstatSync(options["records-root"], { throwIfNoEntry: false })) throw error;
+      lookupError = new Error("Cannot verify the private snapshot directory under RECORDS_ROOT");
+    }
+  }
   const cap = Number(options["max-proposals"] ?? 5);
   if (!/^\d+$/.test(options["max-proposals"] ?? "5") || !Number.isSafeInteger(cap)) throw new Error("Invalid --max-proposals");
   const common = { schema_version: 1, project, issues: [], pulls: [], created: [] };
@@ -434,6 +449,8 @@ export function issueIntake(root, options, { gh = ghJson } = {}) {
     if (options.input !== undefined && !Array.isArray(input?.issues)) throw new Error("Expected an issues array in the issue snapshot");
     const selections = selectComments(options.comment);
     const selectionFor = (number, existing) => {
+      if (lookupError) throw lookupError;
+      if (project === "wiki" && existing && !intakeSignal(existing.data)) legacyAbsence(root, project, existing.data, options);
       if (selections.has(number)) return selections.get(number);
       if (!existing?.data.evidence_sha256) return [];
       const stored = boundSnapshot(root, project, existing.data, options);
@@ -646,7 +663,7 @@ export function contributionAdmission(root, project, change, input = {}) {
   if (data.change_id !== change || data.project !== project || data.lane !== path.basename(path.dirname(file)) ||
     !intakeSignal(data)) throw new Error("Missing intake identity");
   if (held(data) && !input.revoke) throw new Error("held");
-  const options = { ...input, ...admissionRoots(project, input) };
+  const options = { ...input, ...admissionRoots(project, input, root) };
   let source;
   if (input.revoke && !input.online) {
     // An operator can stop a previously bound local decision during a provider outage.
@@ -671,6 +688,8 @@ export function contributionAdmission(root, project, change, input = {}) {
 export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
   try {
     if (!intakeSignal(brief)) {
+      // Slug-only classification has no brief identity or transition to authorize.
+      if (Object.hasOwn(brief, "slug") && Object.keys(brief).length === 1) return null;
       legacyAbsence(root, project, brief, options);
       return null;
     }
@@ -685,7 +704,7 @@ export function checkIssueIntakeAdmission(root, project, brief, options = {}) {
       if (!isDeepStrictEqual(actual[key], expected)) return "intake-brief-changed";
     }
     contributionAdmission(root, project, brief.change_id, { online: options.online, gh: options.gh,
-      ...admissionRoots(project, options), operatorKeyConfig: options.operatorKeyConfig,
+      ...admissionRoots(project, options, root), operatorKeyConfig: options.operatorKeyConfig,
       manualConfirmation: options.manualConfirmation, sessionBindings: options.sessionBindings });
     return null;
   } catch (error) {
