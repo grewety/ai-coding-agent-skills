@@ -175,6 +175,7 @@ function controlHelp(command) {
   return `Usage:
   node scripts/wiki.mjs ${command} --vault <dir> --project <name> [--records-root <dir>] [--json]
 
+Use canonical absolute paths without trailing separators for --vault and --records-root.
 Pause creates wave-train.pause. Resume clears it and the verified grant marker.
 Other dispatch gates remain in force. An unbound --records-root override applies
 only to the named directory for that invocation. fleet-status does not observe

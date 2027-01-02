@@ -754,10 +754,39 @@ async function trainControls(t) {
   configure([configured, peerBinding]);
   result(pause, null);
   configure([configured]);
+  const failRecheck = (target, replace = "") => fault(`
+    const list = fs.readdirSync;
+    const target = ${JSON.stringify(target)};
+    fs.readdirSync = (...args) => {
+      if (fs.existsSync(target)) {
+        fs.readdirSync = list;
+        ${replace}
+        throw Error("private-sentinel");
+      }
+      return list(...args);
+    }`);
+  result(pause, null, [], failRecheck(marker));
+  assert.equal(fs.existsSync(marker), false);
+  result(pause, null, [], failRecheck(marker, "fs.renameSync(target, target + '.old'); fs.writeFileSync(target, 'peer')"));
+  assert.equal(fs.readFileSync(marker, "utf8"), "peer");
+  fs.unlinkSync(marker);
+  const wikiProfile = join(vault, "projects/wiki/PROJECT.md");
+  mkdir(path.dirname(wikiProfile));
+  result(pause, "paused");
+  result(resume, "resumed");
+  put(wikiProfile, "---\ntype: project\nrepo: team/wiki\n---\n");
+  const stale = { project_key: "wiki", project_path: "projects/wiki", repository: "team/wiki", repository_root: join(root, "gone") };
+  configure([configured, stale]);
+  result(pause, "paused");
+  result(resume, "resumed");
+  configure([configured, { ...stale, records_root: directory }]);
+  result(pause, null);
   put(file, "private-sentinel");
   put(special, "keep");
   const redirected = join(root, "redirect");
   fs.symlinkSync(directory, redirected, "junction");
+  configure([configured, { project_key: "wiki", records_root: redirected }]);
+  result(pause, null);
   configure([{ ...binding, records_root: redirected }]);
   result(pause, null);
   configure([configured]);
@@ -835,6 +864,14 @@ async function trainControls(t) {
   assert.ok(fs.existsSync(marker));
   result(resume, "resumed", explicit);
   assert.equal(fs.existsSync(fallback), false);
+  result(pause, null, [], failRecheck(fallback));
+  assert.equal(fs.existsSync(fallback), false);
+  result(pause, null, [], failRecheck(fallback, "fs.renameSync(target, target + '.old'); fs.mkdirSync(target)"));
+  fs.rmdirSync(fallback);
+  if (process.platform !== "win32") {
+    result(pause, null, [], fault("process.umask(0o200)"));
+    assert.equal(fs.existsSync(fallback), false);
+  }
   for (const mask of [0o002, 0o022, 0o077]) {
     result(pause, "paused", ["--json"], fault("process.umask(" + mask + ")"));
     assert.equal(observe().paused, true);

@@ -27,14 +27,46 @@ function unchanged(before, after) {
     before.ctimeNs === after.ctimeNs && before.mtimeNs === after.mtimeNs && before.size === after.size;
 }
 
+function checkPeer(root, peer, bindingFor, vault, rows, settings) {
+  const candidates = [];
+  try {
+    candidates.push(bindingFor(peer).root);
+  } catch (error) {
+    candidates.push(error.canonicalRoot);
+    // A broken profile or checkout does not erase the peer's records declaration.
+    const row = rows.find(entry => entry.project_key === peer) ?? {};
+    const declared = Object.keys(row).some(key => key.startsWith("records_root"));
+    const source = declared ? row : settings;
+    const key = declared ? "records_root" : "wiki_records_root";
+    const local = key + "_" + process.platform;
+    candidates.push(source[Object.hasOwn(source, local) ? local : key]);
+    if (peer === "wiki" && !declared) {
+      try {
+        // Only derive a collision candidate. Never authorize a write with this profile.
+        candidates.push(selfRecords(vault, { type: "project" }, [], settings).root);
+      } catch (failure) {
+        candidates.push(failure.canonicalRoot);
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    if (!validRecordsRoot(candidate)) continue;
+    requireValid(path.relative(root, candidate) !== "");
+    let actual;
+    try { actual = fs.realpathSync.native(candidate); }
+    catch { continue; }
+    requireValid(path.relative(root, actual) !== "");
+  }
+}
+
 function selection({ vault, project, override }) {
   const evidence = [];
   function directory(dir) {
     evidence.push(checkedDirectory(dir));
   }
-  function metadata(file, optional = false, privateFile = false) {
+  function metadata(file, { optional = false, privateFile = false, track = true } = {}) {
     const initial = identity(file, false, privateFile, optional);
-    evidence.push(initial);
+    if (track) evidence.push(initial);
     if (!initial) return null;
     const bytes = readBytes(file, 1024 * 1024, { ownerOnly: privateFile });
     requireValid(unchanged(initial, identity(file, false, privateFile)));
@@ -52,7 +84,7 @@ function selection({ vault, project, override }) {
   const meta = path.join(vault, "_meta");
   const parent = identity(meta, true, false, true);
   evidence.push(parent);
-  const local = parent && metadata(path.join(meta, "local.md"), true, true);
+  const local = parent && metadata(path.join(meta, "local.md"), { optional: true, privateFile: true });
   const { settings, projects: lines } = local === null ? { settings: {}, projects: ["projects: []"] } : localSections(local);
   const rows = parseProjects(lines);
   const seen = new Set();
@@ -64,7 +96,8 @@ function selection({ vault, project, override }) {
   }
   function bindingFor(name) {
     if (name !== "wiki") return fleetRecordsBinding(rows, name);
-    const profile = parseFrontmatter(metadata(path.join(projects, name, "PROJECT.md"))).data;
+    const file = path.join(projects, name, "PROJECT.md");
+    const profile = parseFrontmatter(metadata(file, { track: name === project })).data;
     return selfRecords(vault, profile, rows, settings);
   }
   const binding = bindingFor(project);
@@ -77,8 +110,7 @@ function selection({ vault, project, override }) {
   // An invocation-only override must not control a sibling's configured or default train.
   for (const peer of registered) {
     if (peer === project) continue;
-    const other = bindingFor(peer);
-    if (validRecordsRoot(other.root)) requireValid(path.relative(root, other.root) !== "");
+    checkPeer(root, peer, bindingFor, vault, rows, settings);
   }
   return { root, createLeaf: fallback && !override, evidence };
 }
@@ -89,7 +121,7 @@ function privateDirectory(root) {
   return dir;
 }
 
-function records(options, pause) {
+function controlTrain(options, pause) {
   const { root, createLeaf, evidence } = selection(options);
   const parent = path.dirname(root);
   function verifiedParent() {
@@ -107,6 +139,7 @@ function records(options, pause) {
       current.evidence.length === evidence.length && evidence.every((entry, i) => unchanged(entry, current.evidence[i])));
     requireValid(sameNode(ancestor, verifiedParent()));
   }
+  let created;
   let dir = identity(root, true, true, true);
   if (!dir) {
     requireValid(createLeaf && sameNode(ancestor, privateDirectory(parent)));
@@ -114,21 +147,34 @@ function records(options, pause) {
     requireValid(sameNode(ancestor, privateDirectory(parent)));
     if (!pause) {
       requireValid(!identity(root, true, true, true) && sameNode(ancestor, privateDirectory(parent)));
-      return null;
+      return "already-resumed";
     }
+    let made = false;
     try {
       fs.mkdirSync(root, { mode: 0o700 });
+      made = true;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    dir = privateDirectory(root);
+    dir = fs.lstatSync(root, { bigint: true });
+    if (made && dir.isDirectory()) created = dir;
   }
   function verify() {
     recheck();
     requireValid(sameNode(dir, privateDirectory(root)));
   }
-  verify();
-  return { root, dir, verify };
+  try {
+    verify();
+    const store = { root, dir, verify };
+    return pause ? pauseTrain(store) : resumeTrain(store, options.project);
+  } catch (error) {
+    // rmdir is nonrecursive and refuses a leaf populated by another writer.
+    if (created && sameNode(ancestor, verifiedParent()) &&
+      sameNode(created, fs.lstatSync(root, { bigint: true, throwIfNoEntry: false }))) {
+      fs.rmdirSync(root);
+    }
+    throw error;
+  }
 }
 
 function inspect(file, grant = false) {
@@ -201,7 +247,6 @@ export function runTrainControl([command, ...args]) {
   requireValid(typeof project === "string" && slugPattern.test(project));
   const override = values["records-root"] === undefined ? undefined : canonical(values["records-root"]);
   const paused = command === "train-pause";
-  const store = records({ project, vault: canonical(values.vault), override }, paused);
-  const action = paused ? pauseTrain(store) : store ? resumeTrain(store, project) : "already-resumed";
+  const action = controlTrain({ project, vault: canonical(values.vault), override }, paused);
   console.log(json ? JSON.stringify({ schema_version: 1, project, paused, action }) : project + ": " + action);
 }

@@ -1311,6 +1311,7 @@ From the primary vault, run `node scripts/wiki.mjs local-config show` to inspect
 ### Fleet status
 
 Use `train-pause` or `train-resume` with `--vault <dir> --project <name> [--records-root <dir>] [--json]` on the runner host.
+Use canonical absolute paths without trailing separators for `--vault` and `--records-root`.
 Pause creates `wave-train.pause` even with a broken grant. Resume clears the verified grant marker first, then the standard marker.
 Check fleet again after errors. Resume leaves an absent default uninitialized and preserves expiry, budgets, locks and governance.
 An unbound `--records-root` override applies only to the named directory for that invocation. `fleet-status` does not observe the override.

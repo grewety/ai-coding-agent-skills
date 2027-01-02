@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 import { mergeTarget, projectNames, lanes, parseFrontmatter, projectRepository, resumeLine, sameNativePath } from "./lib.mjs";
 import { starterDocuments, text, memoryExample } from "./wiki-help.mjs";
 import { checkVault } from "./wiki-check.mjs";
-import { boundRepository, git, mergeStoreOptions, resolveStore, nodeInfo, privateSafe, readBindingDocument, readBindings, safeTarget, sameNode, verifiedProjectBinding, verifyRoot } from "./scaffold-paths.mjs";
-
 import {
-  canonicalBaseline, ownershipPath, parseBaselineGeneration, parseRuntimeOwnership, runtimeNames, scriptNames,
+  boundRepository, canonicalBaseline, git, mergeStoreOptions, nodeInfo, ownershipPath, parseBaselineGeneration,
+  parseRuntimeOwnership, privateSafe, readBindingDocument, readBindings, resolveStore, runtimeNames, safeTarget,
+  sameNode, scriptNames, verifiedProjectBinding, verifyRoot,
 } from "./scaffold-paths.mjs";
 
 export { parseBaselineGeneration, parseRuntimeOwnership, canonicalBaseline, boundRepositoryState, portableAbsolute, privateSafe, readBindings, validateProject, verifyBoundRepository } from "./scaffold-paths.mjs";
@@ -333,7 +333,7 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
   }
   const target = safeTarget(root, name);
   const mode = bytes === null || name.startsWith("_meta/") || name === "local.md" ? 0o600 : name.startsWith(".githooks/pre-commit") ? 0o755 : 0o644;
-  let fd;
+  let fd, opened;
   try {
     fd = openSync(target, "wx", mode);
   } catch (error) {
@@ -342,14 +342,19 @@ function createFile(root, rootIdentity, name, bytes, beforeWrite) {
     throw error;
   }
   try {
+    opened = fstatSync(fd, { bigint: true });
     for (const [directory, info] of parents) assertDirectory(directory, info);
-    if (!sameNode(nodeInfo(target), fstatSync(fd, { bigint: true }))) throw new Error(`File changed at creation: ${name}`);
-    if (bytes === null) {
-      beforeWrite(fstatSync(fd, { bigint: true }));
-      return true;
-    }
-    beforeWrite();
+    if (!sameNode(nodeInfo(target), opened)) throw new Error(`File changed at creation: ${name}`);
+    beforeWrite(opened);
+    if (bytes === null) return true;
     writeFileSync(fd, bytes);
+  } catch (error) {
+    if (bytes === null) {
+      opened ??= fstatSync(fd, { bigint: true });
+      for (const [directory, info] of parents) assertDirectory(directory, info);
+      if (opened.isFile() && opened.ino !== 0n && sameNode(nodeInfo(target), opened)) unlinkSync(target);
+    }
+    throw error;
   } finally {
     closeSync(fd);
   }
